@@ -42,6 +42,7 @@ object VfIcons {
     val Logout by lazy { icon("logout", "M14 4H6.5v16H14", "M10 12h10.5", "M17.5 8.5L21 12l-3.5 3.5") }
     val Trash by lazy { icon("trash", "M4.5 7h15", "M9.5 7V4.5h5V7", "M6.5 7l1 13h9l1-13", "M10 11v5.5", "M14 11v5.5") }
     val Refresh by lazy { icon("refresh", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 4.5v4h-4") }
+    val Plus by lazy { icon("plus", "M12 5v14", "M5 12h14") }
     val Stack by lazy { icon("stack", "M8.5 8.5h11v11h-11z", "M4.5 15.5v-11h11") }
 
     /** "Rueda ritual" para ajustes. */

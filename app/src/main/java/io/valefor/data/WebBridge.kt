@@ -69,7 +69,10 @@ class WebBridge(private val context: Context, private val userAgent: String) {
         return deferred
     }
 
-    private fun reset() {
+    /** Solo en el hilo principal. Tira el navegador interno (p. ej. al cambiar de cuenta): el siguiente arranca limpio. */
+    fun reset() {
+        pending.values.forEach { it.completeExceptionally(IOException("Se cambió de cuenta")) }
+        pending.clear()
         webView?.destroy()
         webView = null
         ready = null

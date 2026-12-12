@@ -20,9 +20,11 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   - `SessionApiExtractor` (principal): `/api/v1/media/{pk}/info/` con las cookies del WebView.
   - `WebGraphQlExtractor` (respaldo, posts públicos): `graphql/query` con `DOC_ID`, que Instagram cambia de vez en cuando.
 - `data/MediaParsers.kt`: JSON -> `IgPost`. Puro JVM, con tests en `app/src/test`.
-- `data/SessionStore.kt`: la sesión son las cookies del `CookieManager`; nunca salen del móvil.
+- `data/SessionStore.kt`: la sesión activa son las cookies del `CookieManager`; nunca salen del móvil.
+  Varias cuentas: cada sesión se guarda en `Accounts.kt`, cifrada con `Vault.kt` (Android Keystore), y se restaura al cambiar.
+- `data/ProfileParser.kt`: @usuario/foto propios sacados del HTML de `/accounts/edit/` (web_form_data ya no trae el @usuario).
 - `data/Throttle.kt`: pausa mínima + azar entre peticiones a Instagram (ajustable en la app).
-- `data/MediaDownloader.kt`: MediaStore, `Pictures/Valefor` y `Movies/Valefor`, sin permisos.
+- `data/MediaDownloader.kt`: MediaStore, todo en `DCIM/Valefor` (la galería de Xiaomi esconde Pictures/Movies), sin permisos.
 - `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantallas Home, Login (WebView) y Ajustes.
 
 ## Hoja de ruta

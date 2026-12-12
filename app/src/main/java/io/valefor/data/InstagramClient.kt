@@ -25,6 +25,7 @@ class InstagramClient(
         // Ids públicos de la web de Instagram: escritorio y móvil. Si responde "useragent mismatch", se cambia.
         private val APP_IDS = listOf("936619743392459", "1217981644879628")
         private const val ASBD_ID = "129477"
+        private const val QUICK_PAUSE_MS = 1200L
     }
 
     @Volatile
@@ -38,6 +39,18 @@ class InstagramClient(
     )
 
     suspend fun getJson(url: String): JSONObject = execute("GET", url, null, emptyMap())
+
+    /**
+     * Para lotes cortos de la misma vista (las historias de una cuenta): pausa más corta, como la web
+     * cuando vas pasando historias. Null si esa historia ya no existe.
+     */
+    suspend fun getJsonQuick(url: String): JSONObject? = try {
+        execute("GET", url, null, emptyMap(), quick = true)
+    } catch (e: IgException.NotFound) {
+        null
+    } catch (e: IgException.Parse) {
+        null
+    }
 
     suspend fun postForm(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): JSONObject {
         val body = form.entries.joinToString("&") { (k, v) -> "${enc(k)}=${enc(v)}" }
@@ -87,21 +100,63 @@ class InstagramClient(
             ?.optJSONObject("data")?.optJSONObject("user")
     }
 
-    /** Usuario, nombre y foto de la cuenta vinculada, solo con rutas de la web. */
+    /**
+     * Nombre (y si se puede @usuario y foto) de la cuenta vinculada, solo con rutas de la web.
+     * Desde 2026 web_form_data ya no trae el @usuario; solo el nombre.
+     */
     suspend fun fetchProfile(): Profile? {
+        // 1) La página de "Editar perfil" trae @usuario, nombre y foto de la cuenta propia.
+        session.userId()?.let { uid ->
+            val page = runCatching { getPage("$BASE/accounts/edit/") }.getOrNull()
+            page?.let { ProfileParser.fromEditPage(it, uid) }?.let {
+                DiagLog.note("perfil: ${it.displayName}")
+                return it
+            }
+        }
+        // 2) Respaldo: web_form_data, que hoy solo trae el nombre.
         val form = runCatching { getJson("$BASE/api/v1/accounts/edit/web_form_data/").optJSONObject("form_data") }.getOrNull()
-        val username = form?.str("username") ?: return null
-        val user = runCatching { lookupUser(username) }.getOrNull()
-        DiagLog.note("perfil: @$username, foto ${if (user?.str("profile_pic_url") != null) "sí" else "no"}")
-        return Profile(
-            username = username,
-            fullName = form.str("first_name") ?: user?.str("full_name"),
-            picUrl = user?.str("profile_pic_url_hd") ?: user?.str("profile_pic_url"),
-        )
+            ?: return null
+        val profile = Profile(username = form.str("username"), fullName = form.str("first_name"), picUrl = null)
+        DiagLog.note("perfil (solo nombre): ${profile.displayName ?: "sin nombre"}")
+        return profile.takeIf { it.displayName != null }
     }
 
-    private suspend fun execute(method: String, url: String, body: String?, extra: Map<String, String>, retried: Boolean = false): JSONObject {
+    /** Una página HTML de instagram.com, pedida desde el navegador interno con la sesión. */
+    private suspend fun getPage(url: String): String {
         throttle.await()
+        val r = try {
+            bridge.fetch("GET", url, mapOf("Accept" to "text/html,application/xhtml+xml"), null)
+        } catch (e: IOException) {
+            DiagLog.note("GET $url → ${e.message}")
+            throw IgException.Network(e)
+        }
+        val finalPath = r.finalUrl.toHttpUrlOrNull()?.encodedPath ?: r.finalUrl
+        DiagLog.add(
+            DiagLog.Entry(
+                time = System.currentTimeMillis(),
+                method = "GET",
+                path = url.toHttpUrlOrNull()?.encodedPath ?: url,
+                code = r.status,
+                contentType = r.contentType.substringBefore(';'),
+                finalPath = finalPath,
+                snippet = "(página, ${r.body.length / 1024} KB)",
+            ),
+        )
+        if (finalPath.startsWith("/accounts/login")) throw IgException.SessionExpired()
+        if (r.status == 429) throw IgException.RateLimited()
+        if (r.status !in 200..299) throw IgException.Parse("HTTP ${r.status}")
+        return r.body
+    }
+
+    private suspend fun execute(
+        method: String,
+        url: String,
+        body: String?,
+        extra: Map<String, String>,
+        retried: Boolean = false,
+        quick: Boolean = false,
+    ): JSONObject {
+        throttle.await(if (quick) QUICK_PAUSE_MS else null)
         val r = try {
             bridge.fetch(method, url, apiHeaders() + extra, body)
         } catch (e: IOException) {
@@ -131,7 +186,7 @@ class InstagramClient(
         if ("useragent mismatch" in message && !retried) {
             appIdIndex = (appIdIndex + 1) % APP_IDS.size
             DiagLog.note("useragent mismatch: pruebo X-IG-App-ID ${APP_IDS[appIdIndex]}")
-            return execute(method, url, body, extra, retried = true)
+            return execute(method, url, body, extra, retried = true, quick = quick)
         }
 
         return when {

@@ -58,6 +58,7 @@ object MediaParsers {
             val username = user.str("username") ?: return@mapNotNull null
             val id = user.str("pk") ?: user.str("pk_id") ?: r.str("id") ?: return@mapNotNull null
             val latest = r.optLong("latest_reel_media")
+            val ids = r.optJSONArray("media_ids")
             StoryReel(
                 userId = id,
                 username = username,
@@ -65,6 +66,8 @@ object MediaParsers {
                 latestAt = latest,
                 seen = latest > 0 && r.optLong("seen") >= latest,
                 count = r.optInt("media_count"),
+                // Los ids no caben en un double: se leen como texto/Long, nunca como número de coma flotante.
+                mediaIds = ids?.let { a -> (0 until a.length()).mapNotNull { i -> a.opt(i)?.toString()?.takeIf { it.all(Char::isDigit) } } }.orEmpty(),
             )
         }.sortedWith(compareBy<StoryReel> { it.seen }.thenByDescending { it.latestAt })
 
@@ -76,17 +79,39 @@ object MediaParsers {
     /** Historias de una cuenta o una destacada. Puede volver sin archivos (no hay historias activas). */
     fun storyReel(reel: JSONObject, kind: PostKind, source: String): IgPost {
         val user = reel.optJSONObject("user")
-        val prefix = if (kind == PostKind.Highlight) "destacada" else "historia"
-        val items = reel.optJSONArray("items")?.objects().orEmpty()
-            .mapNotNull(::apiNode)
-            .mapIndexed { i, m -> m.copy(index = i, fileKey = "${prefix}_${stamp(m.takenAt)}_${m.id ?: i}") }
-        return IgPost(
-            shortcode = reel.str("id").orEmpty(),
+        return storyPost(
+            items = reel.optJSONArray("items")?.objects().orEmpty(),
+            reelId = reel.str("id").orEmpty(),
             owner = user?.str("username") ?: "instagram",
             ownerPic = user?.str("profile_pic_url"),
             caption = if (kind == PostKind.Highlight) reel.str("title") else null,
-            takenAt = reel.optLong("latest_reel_media"),
-            items = items,
+            kind = kind,
+            source = source,
+        )
+    }
+
+    /** Arma unas historias a partir de sus archivos sueltos (cada uno de /api/v1/media/{id}/info/). */
+    fun storyPost(
+        items: List<JSONObject>,
+        reelId: String,
+        owner: String,
+        ownerPic: String?,
+        caption: String? = null,
+        kind: PostKind = PostKind.Stories,
+        source: String,
+    ): IgPost {
+        val prefix = if (kind == PostKind.Highlight) "destacada" else "historia"
+        val media = items
+            .mapNotNull(::apiNode)
+            .sortedBy { it.takenAt }
+            .mapIndexed { i, m -> m.copy(index = i, fileKey = "${prefix}_${stamp(m.takenAt)}_${m.id ?: i}") }
+        return IgPost(
+            shortcode = reelId,
+            owner = owner,
+            ownerPic = ownerPic,
+            caption = caption,
+            takenAt = media.maxOfOrNull { it.takenAt } ?: 0,
+            items = media,
             source = source,
             kind = kind,
         )

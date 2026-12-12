@@ -23,8 +23,28 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_clip_stamp", 0L)
         set(v) = sp.edit { putLong("last_clip_stamp", v) }
 
+    /** Cuentas vinculadas con sus sesiones, cifradas con [Vault]. */
+    var accountsSealed: String?
+        get() = sp.getString("accounts", null)
+        set(v) = sp.edit { if (v == null) remove("accounts") else putString("accounts", v) }
+
+    var activeAccount: String?
+        get() = sp.getString("active_account", null)
+        set(v) = sp.edit { putString("active_account", v) }
+
+    /** Las descargas antiguas (Pictures/ y Movies/) ya se movieron a DCIM/Valefor. */
+    var galleryMigrated: Boolean
+        get() = sp.getBoolean("gallery_migrated", false)
+        set(v) = sp.edit { putBoolean("gallery_migrated", v) }
+
+    /** Solo para migrar desde la 0.2.0, que guardaba un único perfil. */
     var profile: Profile?
-        get() = sp.getString("user", null)?.let { Profile(it, sp.getString("user_name", null), sp.getString("user_pic", null)) }
+        get() {
+            val user = sp.getString("user", null)
+            val name = sp.getString("user_name", null)
+            if (user == null && name == null) return null
+            return Profile(user, name, sp.getString("user_pic", null))
+        }
         set(v) = sp.edit {
             if (v == null) {
                 remove("user"); remove("user_name"); remove("user_pic")

@@ -1,11 +1,16 @@
 package io.valefor.data
 
 import io.valefor.data.InstagramClient.Companion.BASE
+import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
  * Historias y destacadas. Todo con tu sesión: Instagram no enseña historias sin iniciar sesión.
  * Valefor solo las lee; no envía el aviso de "visto", así que la otra persona no te ve en su lista.
+ *
+ * Cómo funciona desde 2026: la web ya no da el lote de historias de una cuenta (reels_media responde 500),
+ * pero la bandeja trae los ids de cada historia y la ruta de información de un medio sirve también para
+ * historias. Así que se pide cada historia por separado, con pausas cortas.
  */
 class StoriesRepository(private val ig: InstagramClient, private val session: SessionStore) {
 
@@ -13,35 +18,43 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
         if (!session.isLoggedIn()) throw IgException.NeedsLogin()
     }
 
-    /** Cuentas que sigues con historias activas. */
+    /** Cuentas que sigues con historias activas, con los ids de cada historia. */
     suspend fun tray(): List<StoryReel> {
         requireLogin()
         return MediaParsers.trayReels(ig.getJson("$BASE/api/v1/feed/reels_tray/"))
     }
 
-    /** Historias activas de una cuenta. Sin archivos si no tiene, o si es privada y no la sigues. */
-    suspend fun userStories(userId: String, usernameHint: String?): IgPost {
+    /**
+     * Historias de una cuenta de la bandeja, una petición por historia.
+     * [onProgress] recibe (hechas, total) para enseñar el avance.
+     */
+    suspend fun reelStories(reel: StoryReel, onProgress: (Int, Int) -> Unit = { _, _ -> }): IgPost {
         requireLogin()
-        val json = ig.getJson("$BASE/api/v1/feed/reels_media/?reel_ids=$userId")
-        val reel = MediaParsers.reelFrom(json, userId)
-            ?: return IgPost(userId, usernameHint ?: "instagram", null, null, 0, emptyList(), SOURCE, PostKind.Stories)
-        val post = MediaParsers.storyReel(reel, PostKind.Stories, SOURCE)
-        return if (post.owner == "instagram" && usernameHint != null) post.copy(owner = usernameHint) else post
+        val items = mutableListOf<JSONObject>()
+        reel.mediaIds.forEachIndexed { i, id ->
+            onProgress(i, reel.mediaIds.size)
+            mediaItem(id)?.let(items::add)
+        }
+        onProgress(reel.mediaIds.size, reel.mediaIds.size)
+        return MediaParsers.storyPost(items, reel.userId, reel.username, reel.picUrl, source = SOURCE)
     }
 
-    /**
-     * Historias de @usuario. Si el enlace traía una historia concreta, la cuenta se saca de esa historia
-     * (una petición directa) y solo si falla se busca por nombre.
-     */
-    suspend fun storiesFor(username: String, storyPk: String?): IgPost {
+    /** Una historia concreta (enlace /stories/usuario/<id>/). */
+    suspend fun singleStory(storyPk: String, usernameHint: String): IgPost {
         requireLogin()
-        val fromStory = storyPk?.let { pk ->
-            ig.getJsonOrNull("$BASE/api/v1/media/$pk/info/")
-                ?.optJSONArray("items")?.optJSONObject(0)?.optJSONObject("user")
-                ?.let { u -> u.str("pk") ?: u.str("pk_id") ?: u.str("id") }
-        }
-        return userStories(fromStory ?: userId(username), username)
+        val item = mediaItem(storyPk)
+        val user = item?.optJSONObject("user")
+        return MediaParsers.storyPost(
+            items = listOfNotNull(item),
+            reelId = user?.str("pk") ?: storyPk,
+            owner = user?.str("username") ?: usernameHint,
+            ownerPic = user?.str("profile_pic_url"),
+            source = SOURCE,
+        )
     }
+
+    private suspend fun mediaItem(id: String): JSONObject? =
+        ig.getJsonQuick("$BASE/api/v1/media/$id/info/")?.optJSONArray("items")?.optJSONObject(0)
 
     suspend fun highlight(id: String): IgPost {
         requireLogin()
@@ -49,13 +62,6 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
         val json = ig.getJson("$BASE/api/v1/feed/reels_media/?reel_ids=${URLEncoder.encode(reelId, "UTF-8")}")
         val reel = MediaParsers.reelFrom(json, reelId) ?: throw IgException.NotFound()
         return MediaParsers.storyReel(reel, PostKind.Highlight, SOURCE)
-    }
-
-    /** @usuario -> id numérico de la cuenta. */
-    suspend fun userId(username: String): String {
-        requireLogin()
-        val user = ig.lookupUser(username) ?: throw IgException.AccountNotFound(username)
-        return user.str("pk") ?: user.str("pk_id") ?: user.str("id") ?: throw IgException.AccountNotFound(username)
     }
 
     private companion object {

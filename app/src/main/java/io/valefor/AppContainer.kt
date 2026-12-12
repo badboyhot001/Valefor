@@ -13,6 +13,8 @@ import io.valefor.data.StoriesRepository
 import io.valefor.data.Throttle
 import io.valefor.data.WebBridge
 import io.valefor.data.WebGraphQlExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +44,15 @@ class AppContainer(context: Context) {
         if (!session.isLoggedIn()) return
         ig.fetchProfile()?.let(session::saveProfile)
     }
+
+    // Cambios de cuenta: el navegador interno se reinicia para no arrastrar datos de la sesión anterior.
+    suspend fun switchAccount(id: String): Boolean = session.switchTo(id).also { resetBridge() }
+    suspend fun startAddingAccount() = session.startAdding().also { resetBridge() }
+    suspend fun cancelAddingAccount() = session.cancelAdding().also { resetBridge() }
+    suspend fun removeAccount(id: String) = session.remove(id).also { resetBridge() }
+    suspend fun logout() = session.logout().also { resetBridge() }
+
+    private suspend fun resetBridge() = withContext(Dispatchers.Main) { bridge.reset() }
 
     private companion object {
         /** El del WebView del sistema, sin las marcas de WebView: así el login y las peticiones parecen el mismo Chrome. */

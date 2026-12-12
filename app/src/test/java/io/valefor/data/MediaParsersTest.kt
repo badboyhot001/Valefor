@@ -102,7 +102,7 @@ class MediaParsersTest {
         val json = JSONObject(
             """
             {"tray":[
-              {"id":1,"latest_reel_media":100,"seen":100,"media_count":2,"user":{"pk":1,"username":"vista","profile_pic_url":"p1"}},
+              {"id":1,"latest_reel_media":100,"seen":100,"media_count":2,"media_ids":[4050053551779834794,4050230060223190444],"user":{"pk":1,"username":"vista","profile_pic_url":"p1"}},
               {"id":2,"latest_reel_media":200,"seen":0,"media_count":3,"user":{"pk":"2","username":"nueva_vieja"}},
               {"id":3,"latest_reel_media":300,"seen":250,"media_count":1,"user":{"pk":3,"username":"nueva_reciente"}},
               {"id":"live_x","broadcast":{}}
@@ -112,6 +112,8 @@ class MediaParsersTest {
         val tray = MediaParsers.trayReels(json)
         assertEquals(listOf("nueva_reciente", "nueva_vieja", "vista"), tray.map { it.username })
         assertTrue(tray.last().seen)
+        // Ids de 19 cifras sin perder precisión (como double se redondearían).
+        assertEquals(listOf("4050053551779834794", "4050230060223190444"), tray.last().mediaIds)
         assertEquals("2", tray[1].userId)
         assertNull(tray[1].picUrl)
     }
@@ -138,6 +140,24 @@ class MediaParsersTest {
         assertTrue(post.items[1].isVideo)
         assertTrue(post.items[0].fileKey!!.startsWith("historia_2023"))
         assertTrue(post.items[1].fileKey!!.endsWith("_222"))
+    }
+
+    @Test
+    fun `historias armadas desde archivos sueltos, en orden de publicación`() {
+        val later = JSONObject(
+            """{"pk":"2","taken_at":1700000600,"media_type":2,
+               "image_versions2":{"candidates":[{"url":"https://cdn/b.jpg","width":720,"height":1280}]},
+               "video_versions":[{"url":"https://cdn/b.mp4","width":720,"height":1280}]}""",
+        )
+        val earlier = JSONObject(
+            """{"pk":"1","taken_at":1700000000,"media_type":1,
+               "image_versions2":{"candidates":[{"url":"https://cdn/a.jpg","width":1080,"height":1920}]}}""",
+        )
+        val post = MediaParsers.storyPost(listOf(later, earlier), "42", "amiga", null, source = "sesión")
+        assertEquals(listOf("1", "2"), post.items.map { it.id })
+        assertEquals(listOf(0, 1), post.items.map { it.index })
+        assertEquals(1700000600L, post.takenAt)
+        assertEquals(PostKind.Stories, post.kind)
     }
 
     @Test

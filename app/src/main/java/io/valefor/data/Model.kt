@@ -38,6 +38,11 @@ data class StoryReel(
     val latestAt: Long,
     val seen: Boolean,
     val count: Int,
+    /** Ids de cada historia activa. Con ellos se pide cada una (la web ya no da el lote completo). */
+    val mediaIds: List<String> = emptyList(),
 )
 
-data class Profile(val username: String, val fullName: String?, val picUrl: String?)
+/** [username] puede faltar: Instagram ya no lo da en la ruta web del perfil; entonces se muestra el nombre. */
+data class Profile(val username: String?, val fullName: String?, val picUrl: String?) {
+    val displayName: String? get() = username?.let { "@$it" } ?: fullName
+}

@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +49,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,12 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.valefor.BuildConfig
+import io.valefor.data.Account
 import io.valefor.data.HistoryEntry
 import io.valefor.data.IgPost
 import io.valefor.data.MediaItem
 import io.valefor.data.PostKind
 import io.valefor.data.Profile
 import io.valefor.data.StoryReel
+import io.valefor.ui.components.AccountRow
 import io.valefor.ui.components.Avatar
 import io.valefor.ui.components.GhostButton
 import io.valefor.ui.components.NoteBox
@@ -85,6 +93,8 @@ import io.valefor.ui.theme.Vf
 
 @Composable
 fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val activeId by vm.activeAccount.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
@@ -114,6 +124,7 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
             }
         },
     ) { pad ->
+      Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
@@ -126,7 +137,17 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "header") { Header(onSettings) }
-            item(key = "session") { SessionCard(loggedIn, profile, onLogin) }
+            item(key = "session") {
+                SessionCard(
+                    loggedIn = loggedIn,
+                    profile = profile,
+                    accounts = accounts,
+                    activeId = activeId,
+                    onLogin = onLogin,
+                    onAdd = { vm.addAccount(onLogin) },
+                    onSwitch = vm::switchAccount,
+                )
+            }
             if (loggedIn) {
                 item(key = "stories") { StoriesTray(state, onOpen = vm::openReel, onRefresh = { vm.loadTray(force = true) }) }
             }
@@ -142,6 +163,14 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
                 items(history, key = { it.uri }) { entry -> HistoryRow(entry) { openEntry(context, entry) } }
             }
         }
+        // Banda oscura tras la barra de estado: lo que se desplaza no se mezcla con la hora y los iconos.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(Vf.Obsidian.copy(alpha = 0.94f)),
+        )
+      }
     }
 }
 
@@ -162,17 +191,35 @@ private fun Header(onSettings: () -> Unit) {
 }
 
 @Composable
-private fun SessionCard(loggedIn: Boolean, profile: Profile?, onLogin: () -> Unit) {
+private fun SessionCard(
+    loggedIn: Boolean,
+    profile: Profile?,
+    accounts: List<Account>,
+    activeId: String?,
+    onLogin: () -> Unit,
+    onAdd: () -> Unit,
+    onSwitch: (String) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val others = accounts.filter { it.id != activeId }
     VfCard {
         if (loggedIn) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Avatar(profile?.picUrl, 42.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        profile?.username?.let { "@$it" } ?: "Cuenta vinculada",
+                        profile?.displayName ?: "Cuenta vinculada",
                         style = MaterialTheme.typography.titleMedium,
                         color = Vf.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(Vf.Success)
@@ -180,19 +227,55 @@ private fun SessionCard(loggedIn: Boolean, profile: Profile?, onLogin: () -> Uni
                         Text("Sesión activa · solo en este móvil", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
                     }
                 }
+                Text(
+                    when {
+                        open -> "Cerrar"
+                        others.isEmpty() -> "Cuentas"
+                        else -> "Cambiar · ${accounts.size}"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Vf.Jade,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (open) {
+                others.forEach { a ->
+                    AccountRow(a, active = false, onClick = {
+                        open = false
+                        onSwitch(a.id)
+                    })
+                }
+                GhostButton(
+                    "Añadir cuenta",
+                    onClick = {
+                        open = false
+                        onAdd()
+                    },
+                    icon = VfIcons.Plus,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(Vf.Warning)
                 Spacer(Modifier.width(10.dp))
-                Text("Sin cuenta vinculada", style = MaterialTheme.typography.titleMedium, color = Vf.Text)
+                Text("Sin cuenta activa", style = MaterialTheme.typography.titleMedium, color = Vf.Text)
             }
-            Text(
-                "Instagram pide sesión para casi todo. Valefor solo ve lo que tu cuenta ya puede ver. Mejor una cuenta secundaria.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Vf.TextDim,
+            if (accounts.isEmpty()) {
+                Text(
+                    "Instagram pide sesión para casi todo. Valefor solo ve lo que tu cuenta ya puede ver. Mejor una cuenta secundaria.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextDim,
+                )
+            } else {
+                Text("Elige una de tus cuentas vinculadas:", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+                accounts.forEach { a -> AccountRow(a, active = false, onClick = { onSwitch(a.id) }) }
+            }
+            PrimaryButton(
+                if (accounts.isEmpty()) "Vincular cuenta" else "Entrar con otra cuenta",
+                onClick = onLogin,
+                modifier = Modifier.fillMaxWidth(),
             )
-            PrimaryButton("Vincular cuenta", onClick = onLogin, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -291,6 +374,9 @@ private fun SummonCard(state: HomeUiState, vm: HomeViewModel) {
                 modifier = Modifier.weight(1.5f),
             )
         }
+        if (state.loading && state.loadingText != null) {
+            Text(state.loadingText, style = MaterialTheme.typography.labelMedium, color = Vf.Jade)
+        }
         state.error?.let { NoteBox(it, Vf.Danger) }
     }
 }
@@ -308,6 +394,7 @@ private fun ago(seconds: Long): String {
     if (seconds <= 0) return ""
     val min = ((System.currentTimeMillis() / 1000 - seconds) / 60).coerceAtLeast(0)
     return when {
+        min < 1 -> "ahora"
         min < 60 -> "${min} min"
         min < 60 * 48 -> "${min / 60} h"
         else -> "${min / (60 * 24)} d"
@@ -641,12 +728,16 @@ private fun HistoryRow(e: HistoryEntry, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            DateUtils.getRelativeTimeSpanString(
-                e.time,
-                System.currentTimeMillis(),
-                DateUtils.MINUTE_IN_MILLIS,
-                DateUtils.FORMAT_ABBREV_RELATIVE,
-            ).toString(),
+            if (System.currentTimeMillis() - e.time < 60_000) {
+                "ahora"
+            } else {
+                DateUtils.getRelativeTimeSpanString(
+                    e.time,
+                    System.currentTimeMillis(),
+                    DateUtils.MINUTE_IN_MILLIS,
+                    DateUtils.FORMAT_ABBREV_RELATIVE,
+                ).toString()
+            },
             style = MaterialTheme.typography.labelMedium,
             color = Vf.TextMuted,
         )

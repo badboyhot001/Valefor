@@ -70,7 +70,10 @@ private enum class Screen { Home, Login, Settings }
 @Composable
 private fun ValeforRoot(vm: HomeViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
-    BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
+    BackHandler(enabled = screen != Screen.Home) {
+        if (screen == Screen.Login) vm.onLoginClosed()
+        screen = Screen.Home
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
 
     // Sin animación de fundido: en algunos móviles (MIUI/HyperOS) un WebView dentro de una capa
@@ -84,7 +87,10 @@ private fun ValeforRoot(vm: HomeViewModel) {
                 vm.onLoggedIn()
                 screen = Screen.Home
             },
-            onBack = { screen = Screen.Home },
+            onBack = {
+                vm.onLoginClosed()
+                screen = Screen.Home
+            },
         )
         Screen.Settings -> SettingsScreen(vm, onBack = { screen = Screen.Home }, onLogin = { screen = Screen.Login })
     }

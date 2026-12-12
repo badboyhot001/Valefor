@@ -44,6 +44,8 @@ data class HomeUiState(
     val trayLoadedAt: Long = 0,
     /** Cuenta de la bandeja que se está abriendo (para marcar su círculo). */
     val openingReel: String? = null,
+    /** Avance mientras se invoca, p. ej. "Historia 3 de 9…". */
+    val loadingText: String? = null,
 )
 
 class HomeViewModel(private val c: AppContainer) : ViewModel() {
@@ -55,6 +57,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     val loggedIn = c.session.loggedIn
     val profile = c.session.profile
+    val accounts = c.session.accounts
+    val activeAccount = c.session.activeId
     val history = c.history.entries
     val prefs get() = c.prefs
     val userAgent get() = c.session.userAgent
@@ -63,6 +67,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var lastSummoned: String? = null
     private var trayAttemptAt = 0L
     private var profileAttemptAt = 0L
+    private var trayJob: Job? = null
+    private var accountJob: Job? = null
+
+    init {
+        // Una sola vez: lo descargado con la 0.2.0 pasa a DCIM/Valefor, donde la galería sí lo enseña.
+        if (!c.prefs.galleryMigrated) {
+            viewModelScope.launch {
+                val moved = runCatching { c.downloads.migrateLegacy() }.getOrDefault(0)
+                c.prefs.galleryMigrated = true
+                if (moved > 0) _messages.tryEmit("${files(moved)} movidos a la galería › Valefor")
+            }
+        }
+    }
 
     fun isLoggedInNow() = c.session.isLoggedIn()
 
@@ -71,7 +88,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         loadTray()
         // Si la cuenta está vinculada pero aún no sabemos el @usuario, reintentar como mucho cada 10 min.
         val now = System.currentTimeMillis()
-        if (c.session.isLoggedIn() && c.session.profile.value == null && now - profileAttemptAt > PROFILE_RETRY_MS) {
+        if (c.session.isLoggedIn() && c.session.profile.value?.username == null && now - profileAttemptAt > PROFILE_RETRY_MS) {
             profileAttemptAt = now
             viewModelScope.launch { runCatching { c.refreshProfile() } }
         }
@@ -128,7 +145,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 }
                 is IgLinks.Link.Story -> {
                     lastSummoned = input
-                    showStories(c.stories.storiesFor(link.username, link.storyPk), link.storyPk)
+                    val reel = trayNow().firstOrNull { it.username.equals(link.username, ignoreCase = true) }
+                    val post = when {
+                        reel != null -> c.stories.reelStories(reel, ::progress)
+                        link.storyPk != null -> c.stories.singleStory(link.storyPk, link.username)
+                        else -> {
+                            fail(
+                                "@${link.username} no aparece en tu bandeja de historias: no tiene historias activas o no la sigues. " +
+                                    "Instagram ya no deja pedir historias fuera de tu bandeja; con el enlace de una historia concreta sí funciona.",
+                            )
+                            return@fetch
+                        }
+                    }
+                    showStories(post, link.storyPk)
                 }
                 is IgLinks.Link.Highlight -> {
                     lastSummoned = input
@@ -142,7 +171,20 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Abre las historias de una cuenta de la bandeja. */
     fun openReel(reel: StoryReel) {
         _state.update { it.copy(openingReel = reel.userId) }
-        fetch { showStories(c.stories.userStories(reel.userId, reel.username), null) }
+        fetch { showStories(c.stories.reelStories(reel, ::progress), null) }
+    }
+
+    private fun progress(done: Int, total: Int) {
+        if (total > 1 && done < total) _state.update { it.copy(loadingText = "Historia ${done + 1} de $total…") }
+    }
+
+    /** La bandeja ya cargada, o la pide ahora si aún no la hay. */
+    private suspend fun trayNow(): List<StoryReel> {
+        _state.value.tray.takeIf { it.isNotEmpty() }?.let { return it }
+        val tray = c.stories.tray()
+        trayAttemptAt = System.currentTimeMillis()
+        _state.update { it.copy(tray = tray, trayLoadedAt = System.currentTimeMillis(), trayError = null) }
+        return tray
     }
 
     private fun fetch(block: suspend () -> Unit) {
@@ -159,7 +201,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             } catch (e: Exception) {
                 fail("Algo falló: ${e.message ?: e.javaClass.simpleName}")
             } finally {
-                _state.update { it.copy(loading = false, openingReel = null) }
+                _state.update { it.copy(loading = false, openingReel = null, loadingText = null) }
             }
         }
     }
@@ -197,7 +239,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         // Cuenta el último intento, haya salido bien o mal: tras un error no se insiste en cada apertura.
         if (!force && trayAttemptAt != 0L && System.currentTimeMillis() - trayAttemptAt < TRAY_TTL_MS) return
         trayAttemptAt = System.currentTimeMillis()
-        viewModelScope.launch {
+        trayJob = viewModelScope.launch {
             _state.update { it.copy(trayLoading = true, trayError = null) }
             try {
                 val tray = c.stories.tray()
@@ -277,23 +319,111 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private fun setItem(i: Int, st: ItemState) = _state.update { it.copy(itemStates = it.itemStates + (i to st)) }
 
     fun onLoggedIn() {
-        c.session.refresh()
+        c.session.finishAdding()
+        resetForAccount()
         viewModelScope.launch {
             profileAttemptAt = System.currentTimeMillis()
             runCatching { c.refreshProfile() }
-            val name = c.session.profile.value?.username
-            _messages.tryEmit(if (name != null) "Cuenta vinculada: @$name" else "Cuenta vinculada")
+            val name = c.session.profile.value?.displayName
+            _messages.tryEmit(if (name != null) "Cuenta vinculada: $name" else "Cuenta vinculada")
             loadTray(force = true)
         }
     }
 
+    // ---- Varias cuentas ----
+
+    /** Pasa a otra cuenta vinculada sin repetir el login. */
+    fun switchAccount(id: String) {
+        if (id == c.session.activeId.value) return
+        runAccountChange {
+            val ok = c.switchAccount(id)
+            val name = c.session.accounts.value.firstOrNull { it.id == id }?.label ?: "la cuenta"
+            if (ok) {
+                _messages.tryEmit("Ahora usas $name")
+                afterAccountChange()
+            } else {
+                _messages.tryEmit("La sesión de $name caducó. Vuelve a entrar con ella.")
+            }
+        }
+    }
+
+    /** Guarda la sesión actual y deja el login libre para otra cuenta. [onReady] abre la pantalla de login. */
+    fun addAccount(onReady: () -> Unit) {
+        runAccountChange {
+            c.startAddingAccount()
+            onReady()
+        }
+    }
+
+    /** Se salió del login sin entrar: vuelve la cuenta que había. */
+    fun onLoginClosed() {
+        runAccountChange {
+            c.cancelAddingAccount()
+            if (c.session.isLoggedIn()) afterAccountChange()
+        }
+    }
+
+    /** Olvida una cuenta en este móvil. Si era la activa, pasa a la siguiente vinculada. */
+    fun removeAccount(id: String) {
+        runAccountChange {
+            val name = c.session.accounts.value.firstOrNull { it.id == id }?.label ?: "La cuenta"
+            val wasActive = id == c.session.activeId.value
+            c.removeAccount(id)
+            _messages.tryEmit("$name se quitó de este móvil.")
+            if (wasActive) afterAccountChange()
+        }
+    }
+
     fun logout() {
-        viewModelScope.launch {
-            c.session.logout()
-            trayAttemptAt = 0
-            profileAttemptAt = 0
-            _state.update { it.copy(tray = emptyList(), trayLoadedAt = 0, trayError = null) }
-            _messages.tryEmit("Sesión cerrada. Las cookies se borraron de este móvil.")
+        val id = c.session.activeId.value
+        if (id != null) {
+            removeAccount(id)
+        } else {
+            runAccountChange {
+                c.logout()
+                _messages.tryEmit("Sesión cerrada. Las cookies se borraron de este móvil.")
+            }
+        }
+    }
+
+    private fun runAccountChange(block: suspend () -> Unit) {
+        if (_state.value.downloading) {
+            _messages.tryEmit("Espera a que termine la descarga.")
+            return
+        }
+        if (accountJob?.isActive == true) return
+        summonJob?.cancel()
+        trayJob?.cancel()
+        resetForAccount()
+        accountJob = viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit("No se pudo cambiar de cuenta: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Lo que se ve depende de la cuenta: bandeja y resultado se vacían al cambiar. */
+    private fun resetForAccount() {
+        trayAttemptAt = 0
+        profileAttemptAt = 0
+        _state.update {
+            it.copy(
+                tray = emptyList(), trayLoadedAt = 0, trayError = null, trayLoading = false,
+                post = null, selected = emptySet(), itemStates = emptyMap(),
+                loading = false, error = null, openingReel = null, loadingText = null,
+            )
+        }
+    }
+
+    private fun afterAccountChange() {
+        loadTray(force = true)
+        if (c.session.profile.value?.username == null) {
+            profileAttemptAt = System.currentTimeMillis()
+            viewModelScope.launch { runCatching { c.refreshProfile() } }
         }
     }
 

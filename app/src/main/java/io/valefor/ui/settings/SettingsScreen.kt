@@ -34,6 +34,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.valefor.BuildConfig
+import io.valefor.ui.components.AccountRow
+import io.valefor.data.Account
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import io.valefor.data.DiagLog
 import io.valefor.ui.components.Avatar
 import io.valefor.ui.components.GhostButton
@@ -51,7 +58,9 @@ import io.valefor.ui.theme.Vf
 @Composable
 fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
-    val profile by vm.profile.collectAsStateWithLifecycle()
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val activeId by vm.activeAccount.collectAsStateWithLifecycle()
+    var removing by remember { mutableStateOf<Account?>(null) }
     var delay by remember { mutableFloatStateOf(vm.prefs.minDelaySec.toFloat()) }
     var clip by remember { mutableStateOf(vm.prefs.clipboardDetect) }
     val diag by DiagLog.entries.collectAsStateWithLifecycle()
@@ -62,6 +71,26 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
         containerColor = Color.Transparent,
         topBar = { VfTopBar("Ajustes", onBack) },
     ) { pad ->
+        removing?.let { a ->
+            AlertDialog(
+                onDismissRequest = { removing = null },
+                containerColor = Vf.Lair,
+                title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
+                text = {
+                    Text(
+                        "Se borra su sesión de este móvil. Para volver a usarla tendrás que entrar otra vez. Tu cuenta de Instagram no se toca.",
+                        color = Vf.TextDim,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.removeAccount(a.id)
+                        removing = null
+                    }) { Text("Quitar", color = Vf.Danger) }
+                },
+                dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar", color = Vf.Text) } },
+            )
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -73,26 +102,30 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             VfCard {
-                SectionTitle("Cuenta")
-                if (loggedIn) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(profile?.picUrl, 42.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(profile?.username?.let { "@$it" } ?: "Cuenta vinculada", style = MaterialTheme.typography.titleMedium, color = Vf.Text)
-                            profile?.fullName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Vf.TextDim) }
-                        }
-                        StatusDot(Vf.Success)
+                SectionTitle("Cuentas")
+                if (accounts.isEmpty()) {
+                    Text("Sin cuenta vinculada.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
+                    PrimaryButton("Vincular cuenta", onClick = onLogin, modifier = Modifier.fillMaxWidth())
+                } else {
+                    accounts.forEach { a ->
+                        val active = loggedIn && a.id == activeId
+                        AccountRow(
+                            a,
+                            active = active,
+                            onClick = if (active) null else ({ vm.switchAccount(a.id) }),
+                            trailing = {
+                                IconButton(onClick = { removing = a }) {
+                                    Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                                }
+                            },
+                        )
                     }
-                    GhostButton("Cerrar sesión", onClick = vm::logout, icon = VfIcons.Logout, danger = true, modifier = Modifier.fillMaxWidth())
+                    GhostButton("Añadir cuenta", onClick = { vm.addAccount(onLogin) }, icon = VfIcons.Plus, modifier = Modifier.fillMaxWidth())
                     Text(
-                        "Borra las cookies de Instagram de este móvil. El botín descargado no se toca.",
+                        "Toca una cuenta para usarla. Cada sesión se guarda cifrada y solo en este móvil. Quitar una cuenta borra su sesión de aquí; el botín descargado no se toca.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Vf.TextMuted,
                     )
-                } else {
-                    Text("Sin cuenta vinculada.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
-                    PrimaryButton("Vincular cuenta", onClick = onLogin, modifier = Modifier.fillMaxWidth())
                 }
             }
 
@@ -155,8 +188,8 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
 
             VfCard {
                 SectionTitle("Botín")
-                Text("Fotos  →  Pictures/Valefor", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = Vf.TextDim)
-                Text("Vídeos →  Movies/Valefor", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = Vf.TextDim)
+                Text("Fotos y vídeos  →  DCIM/Valefor", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = Vf.TextDim)
+                Text("En la galería aparece como el álbum «Valefor».", style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
                 GhostButton("Vaciar historial", onClick = vm::clearHistory, icon = VfIcons.Trash, modifier = Modifier.fillMaxWidth())
                 Text("Solo borra la lista. Los archivos se quedan en la galería.", style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
             }
