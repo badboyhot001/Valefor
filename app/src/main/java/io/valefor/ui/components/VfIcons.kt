@@ -1,0 +1,89 @@
+package io.valefor.ui.components
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+import io.valefor.ui.theme.Vf
+
+/**
+ * Iconografía propia: trazo fino redondeado, el mismo lenguaje que el sigilo.
+ * Se tiñen con Icon(tint = ...). El sigilo es multicolor y se pinta con Image().
+ */
+object VfIcons {
+    private fun icon(name: String, vararg paths: String, width: Float = 1.8f): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            paths.forEach { d ->
+                addPath(
+                    pathData = addPathNodes(d),
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = width,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()
+
+    val Download by lazy { icon("download", "M12 3.5v11.5", "M7 10l5 5 5-5", "M5 20h14") }
+    val Paste by lazy { icon("paste", "M9 3.5h6v3H9z", "M9 5H6.5v15.5h11V5H15", "M9.5 11h5", "M9.5 15h5") }
+    val Link by lazy {
+        icon(
+            "link",
+            "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 1 0-5.66-5.66l-1 1",
+            "M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 1 0 5.66 5.66l1-1",
+        )
+    }
+    val Close by lazy { icon("close", "M6.5 6.5l11 11", "M17.5 6.5l-11 11") }
+    val Check by lazy { icon("check", "M5 12.5l4.5 4.5L19 7.5", width = 2.6f) }
+    val Back by lazy { icon("back", "M15 5l-7 7 7 7") }
+    val Logout by lazy { icon("logout", "M14 4H6.5v16H14", "M10 12h10.5", "M17.5 8.5L21 12l-3.5 3.5") }
+    val Trash by lazy { icon("trash", "M4.5 7h15", "M9.5 7V4.5h5V7", "M6.5 7l1 13h9l1-13", "M10 11v5.5", "M14 11v5.5") }
+    val Refresh by lazy { icon("refresh", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 4.5v4h-4") }
+    val Stack by lazy { icon("stack", "M8.5 8.5h11v11h-11z", "M4.5 15.5v-11h11") }
+
+    /** "Rueda ritual" para ajustes. */
+    val Gear by lazy {
+        icon(
+            "gear",
+            "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+            "M5.5 12a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0",
+            "M12 2.5v3", "M12 18.5v3", "M2.5 12h3", "M18.5 12h3",
+        )
+    }
+
+    /** Estrella de invocación. */
+    val Summon by lazy { icon("summon", "M12 3.2l2.3 6.3h6.6l-5.3 4 2 6.5-5.6-3.9-5.6 3.9 2-6.5-5.3-4h6.6z") }
+
+    val Play by lazy {
+        ImageVector.Builder("play", 24.dp, 24.dp, 24f, 24f).apply {
+            addPath(pathData = addPathNodes("M8 5.5v13l10.5-6.5z"), fill = SolidColor(Color.White))
+        }.build()
+    }
+
+    /** Sigilo de Valefor, mismas rutas que assets/brand/sigil.svg y el icono de la app. */
+    val Sigil by lazy {
+        ImageVector.Builder("sigil", 100.dp, 100.dp, 100f, 100f).apply {
+            fun stroke(d: String, color: Color, w: Float) = addPath(
+                pathData = addPathNodes(d),
+                stroke = SolidColor(color),
+                strokeLineWidth = w,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+            fun dot(cx: Float, cy: Float, r: Float) = addPath(
+                pathData = addPathNodes("M${cx - r},$cy a$r,$r 0 1,0 ${2 * r},0 a$r,$r 0 1,0 ${-2 * r},0"),
+                fill = SolidColor(Vf.Bronze),
+            )
+            stroke("M8,50 a42,42 0 1,0 84,0 a42,42 0 1,0 -84,0", Vf.Text, 3.5f)
+            stroke("M36,31 L43,17 L50,28 L57,17 L64,31", Vf.Jade, 5f)
+            stroke("M26,43 H74", Vf.Jade, 5f)
+            stroke("M50,28 V72", Vf.Jade, 5f)
+            stroke("M37,59 L50,72 L63,59", Vf.Jade, 5f)
+            stroke("M36,82 H64", Vf.Text, 5f)
+            dot(26f, 43f, 5f); dot(74f, 43f, 5f); dot(43f, 17f, 3.5f); dot(57f, 17f, 3.5f)
+        }.build()
+    }
+}

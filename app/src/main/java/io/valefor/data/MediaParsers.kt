@@ -1,0 +1,140 @@
+package io.valefor.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Convierte las respuestas de Instagram en [IgPost]. Sin dependencias de Android: se prueba en JVM. */
+object MediaParsers {
+
+    private data class Candidate(val url: String, val width: Int, val height: Int) {
+        val area get() = width.toLong() * height
+    }
+
+    // ---- API v1 (/api/v1/media/{id}/info/), la que usa la web con sesión ----
+
+    fun fromApiItem(item: JSONObject, source: String): IgPost {
+        val user = item.optJSONObject("user")
+        val nodes = item.optJSONArray("carousel_media")?.objects() ?: listOf(item)
+        val media = nodes.mapNotNull(::apiNode).mapIndexed { i, m -> m.copy(index = i) }
+        if (media.isEmpty()) throw IgException.Parse("publicación sin archivos")
+        return IgPost(
+            shortcode = item.str("code").orEmpty(),
+            owner = user?.str("username") ?: "instagram",
+            ownerPic = user?.str("profile_pic_url"),
+            caption = item.optJSONObject("caption")?.str("text"),
+            takenAt = item.optLong("taken_at"),
+            items = media,
+            source = source,
+        )
+    }
+
+    private fun apiNode(n: JSONObject): MediaItem? {
+        val images = candidates(n.optJSONObject("image_versions2")?.optJSONArray("candidates"), "url", "width", "height")
+        val bestImage = images.maxByOrNull { it.area }
+        // Miniatura: la más pequeña que aún se vea bien (ahorra datos en la vista previa).
+        val thumb = images.filter { it.width >= 320 }.minByOrNull { it.width } ?: bestImage
+        val video = candidates(n.optJSONArray("video_versions"), "url", "width", "height").maxByOrNull { it.area }
+        val isVideo = n.optInt("media_type") == 2 || video != null
+        val id = n.str("pk")
+        val takenAt = n.optLong("taken_at")
+        return when {
+            isVideo && video != null ->
+                MediaItem(0, true, video.url, thumb?.url ?: video.url, video.width, video.height, id, takenAt)
+            bestImage != null ->
+                MediaItem(0, false, bestImage.url, thumb?.url ?: bestImage.url, bestImage.width, bestImage.height, id, takenAt)
+            else -> null
+        }
+    }
+
+    // ---- Historias (/api/v1/feed/reels_tray/ y /api/v1/feed/reels_media/) ----
+
+    /** Bandeja de historias: primero las no vistas, luego por más recientes. */
+    fun trayReels(json: JSONObject): List<StoryReel> =
+        json.optJSONArray("tray")?.objects().orEmpty().mapNotNull { r ->
+            val user = r.optJSONObject("user") ?: return@mapNotNull null
+            val username = user.str("username") ?: return@mapNotNull null
+            val id = user.str("pk") ?: user.str("pk_id") ?: r.str("id") ?: return@mapNotNull null
+            val latest = r.optLong("latest_reel_media")
+            StoryReel(
+                userId = id,
+                username = username,
+                picUrl = user.str("profile_pic_url"),
+                latestAt = latest,
+                seen = latest > 0 && r.optLong("seen") >= latest,
+                count = r.optInt("media_count"),
+            )
+        }.sortedWith(compareBy<StoryReel> { it.seen }.thenByDescending { it.latestAt })
+
+    /** El "reel" pedido dentro de una respuesta de reels_media (viene como mapa o como lista según la versión). */
+    fun reelFrom(json: JSONObject, reelId: String): JSONObject? =
+        json.optJSONObject("reels")?.optJSONObject(reelId)
+            ?: json.optJSONArray("reels_media")?.objects()?.firstOrNull()
+
+    /** Historias de una cuenta o una destacada. Puede volver sin archivos (no hay historias activas). */
+    fun storyReel(reel: JSONObject, kind: PostKind, source: String): IgPost {
+        val user = reel.optJSONObject("user")
+        val prefix = if (kind == PostKind.Highlight) "destacada" else "historia"
+        val items = reel.optJSONArray("items")?.objects().orEmpty()
+            .mapNotNull(::apiNode)
+            .mapIndexed { i, m -> m.copy(index = i, fileKey = "${prefix}_${stamp(m.takenAt)}_${m.id ?: i}") }
+        return IgPost(
+            shortcode = reel.str("id").orEmpty(),
+            owner = user?.str("username") ?: "instagram",
+            ownerPic = user?.str("profile_pic_url"),
+            caption = if (kind == PostKind.Highlight) reel.str("title") else null,
+            takenAt = reel.optLong("latest_reel_media"),
+            items = items,
+            source = source,
+            kind = kind,
+        )
+    }
+
+    private fun stamp(seconds: Long): String =
+        if (seconds <= 0) "0" else SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(seconds * 1000))
+
+    // ---- GraphQL web (xdt_shortcode_media), respaldo para posts públicos ----
+
+    fun fromGraphQl(media: JSONObject, source: String): IgPost {
+        val owner = media.optJSONObject("owner")
+        val caption = media.optJSONObject("edge_media_to_caption")?.optJSONArray("edges")
+            ?.optJSONObject(0)?.optJSONObject("node")?.str("text")
+        val nodes = media.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
+            ?.objects()?.mapNotNull { it.optJSONObject("node") }
+            ?: listOf(media)
+        val items = nodes.mapNotNull(::graphNode).mapIndexed { i, m -> m.copy(index = i) }
+        if (items.isEmpty()) throw IgException.Parse("publicación sin archivos")
+        return IgPost(
+            shortcode = media.str("shortcode").orEmpty(),
+            owner = owner?.str("username") ?: "instagram",
+            ownerPic = owner?.str("profile_pic_url"),
+            caption = caption,
+            takenAt = media.optLong("taken_at_timestamp"),
+            items = items,
+            source = source,
+        )
+    }
+
+    private fun graphNode(n: JSONObject): MediaItem? {
+        val dims = n.optJSONObject("dimensions")
+        val w = dims?.optInt("width") ?: 0
+        val h = dims?.optInt("height") ?: 0
+        val display = candidates(n.optJSONArray("display_resources"), "src", "config_width", "config_height")
+            .maxByOrNull { it.area }?.url ?: n.str("display_url")
+        val thumb = n.str("display_url") ?: display
+        return if (n.optBoolean("is_video")) {
+            val video = n.str("video_url") ?: return null
+            MediaItem(0, true, video, thumb ?: video, w, h)
+        } else {
+            val image = display ?: return null
+            MediaItem(0, false, image, thumb ?: image, w, h)
+        }
+    }
+
+    private fun candidates(arr: JSONArray?, urlKey: String, wKey: String, hKey: String): List<Candidate> =
+        arr?.objects()?.mapNotNull { c ->
+            c.str(urlKey)?.let { Candidate(it, c.optInt(wKey), c.optInt(hKey)) }
+        }.orEmpty()
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>Valefor sigil</title>
+  <!-- Sigilo estilizado de Valefor (Goetia): anillo, orejas de la bestia, travesaño con garras,
+       vara que baja en flecha hacia la bandeja (el botín). Misma cuadrícula que el icono Android. -->
+  <rect x="3" y="3" width="94" height="94" rx="22" fill="#0F171B" stroke="#233840"/>
+  <g transform="translate(15 15) scale(0.7)">
+    <path d="M8,50 a42,42 0 1,0 84,0 a42,42 0 1,0 -84,0" stroke="#E6F2EF" stroke-width="3"/>
+    <g stroke="#2DD4BF" stroke-width="4">
+      <path d="M36,31 L43,17 L50,28 L57,17 L64,31"/><path d="M26,43 H74"/><path d="M50,28 V72"/><path d="M37,59 L50,72 L63,59"/>
+    </g>
+    <path d="M36,82 H64" stroke="#E6F2EF" stroke-width="4"/>
+    <g fill="#D9A45B" stroke="none">
+      <circle cx="26" cy="43" r="5"/><circle cx="74" cy="43" r="5"/>
+      <circle cx="43" cy="17" r="3.5"/><circle cx="57" cy="17" r="3.5"/>
+    </g>
+  </g>
+</svg>

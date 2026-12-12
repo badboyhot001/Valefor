@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sigilo de Valefor. Fuente: assets/brand/sigil.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="21" android:translateY="21" android:scaleX="0.66" android:scaleY="0.66">
+        <path android:pathData="M8,50 a42,42 0 1,0 84,0 a42,42 0 1,0 -84,0" android:strokeColor="#FFE6F2EF" android:strokeWidth="3.5" />
+        <path android:pathData="M36,31 L43,17 L50,28 L57,17 L64,31" android:strokeColor="#FF2DD4BF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M26,43 H74" android:strokeColor="#FF2DD4BF" android:strokeWidth="5" android:strokeLineCap="round" />
+        <path android:pathData="M50,28 V72" android:strokeColor="#FF2DD4BF" android:strokeWidth="5" android:strokeLineCap="round" />
+        <path android:pathData="M37,59 L50,72 L63,59" android:strokeColor="#FF2DD4BF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M36,82 H64" android:strokeColor="#FFE6F2EF" android:strokeWidth="5" android:strokeLineCap="round" />
+        <path android:pathData="M21,43 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" android:fillColor="#FFD9A45B" />
+        <path android:pathData="M69,43 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" android:fillColor="#FFD9A45B" />
+        <path android:pathData="M39.5,17 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" android:fillColor="#FFD9A45B" />
+        <path android:pathData="M53.5,17 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" android:fillColor="#FFD9A45B" />
+    </group>
+</vector>
