@@ -94,7 +94,7 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
                     val out = resolver.openOutputStream(uri, "wt") ?: throw IOException("No se pudo escribir el archivo")
                     out.use { fetch(item.url, it, onProgress) }
                 }
-                stampDate(uri, item.isVideo, ext)
+                stampDate(uri, item.isVideo, ext, System.currentTimeMillis())
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 onProgress(1f)
                 SavedFile(uri, name, mime, existed = false)
@@ -199,10 +199,9 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
      * Fecha de descarga dentro del archivo (EXIF en JPEG, caja mvhd en MP4). Android calcula la "fecha de
      * captura" leyendo el archivo, así que es la única forma de que la galería lo ponga arriba y no en 1970.
      */
-    private fun stampDate(uri: Uri, isVideo: Boolean, ext: String) {
+    private fun stampDate(uri: Uri, isVideo: Boolean, ext: String, now: Long) {
         runCatching {
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-                val now = System.currentTimeMillis()
                 if (isVideo) {
                     FileInputStream(pfd.fileDescriptor).channel.use { r ->
                         FileOutputStream(pfd.fileDescriptor).channel.use { w -> Mp4Dates.stamp(r, w, now / 1000) }
@@ -218,6 +217,55 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
                 }
             }
         }.onFailure { DiagLog.note("no pude fechar el archivo: ${it.message}") }
+    }
+
+    /**
+     * Copia un archivo del móvil (un estado de WhatsApp) a DCIM/Valefor/<subdir>, con [takenAt] como fecha.
+     * Si ya estaba, no lo repite.
+     */
+    suspend fun saveLocal(source: Uri, name: String, mime: String, isVideo: Boolean, subdir: String, takenAt: Long): SavedFile =
+        withContext(Dispatchers.IO) {
+            val collection = if (isVideo) VIDEOS else IMAGES
+            val dir = "$DIR$subdir/"
+            findExisting(collection, dir, name)?.let { return@withContext SavedFile(it, name, mime, existed = true) }
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, dir)
+                put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values) ?: throw IOException("No se pudo crear el archivo en la galería")
+            try {
+                val input = resolver.openInputStream(source) ?: throw IOException("No se pudo leer el estado")
+                val out = resolver.openOutputStream(uri, "wt") ?: throw IOException("No se pudo escribir el archivo")
+                input.use { i -> out.use { o -> i.copyTo(o, 64 * 1024) } }
+                val ext = name.substringAfterLast('.', "").lowercase().let { if (it == "jpeg") "jpg" else it }
+                stampDate(uri, isVideo, ext, takenAt)
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                SavedFile(uri, name, mime, existed = false)
+            } catch (e: Throwable) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+
+    /** Nombres ya guardados en DCIM/Valefor/<subdir> (solo los que creó Valefor). */
+    suspend fun savedNames(subdir: String): Set<String> = withContext(Dispatchers.IO) {
+        val names = mutableSetOf<String>()
+        for (collection in listOf(IMAGES, VIDEOS)) {
+            runCatching {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    "${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                    arrayOf("$DIR$subdir/"),
+                    null,
+                )?.use { c -> while (c.moveToNext()) c.getString(0)?.let(names::add) }
+            }
+        }
+        names
     }
 
     /**

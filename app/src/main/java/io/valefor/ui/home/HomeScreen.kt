@@ -99,7 +99,7 @@ import io.valefor.ui.components.valeforBackdrop
 import io.valefor.ui.theme.Vf
 
 @Composable
-fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, onSaved: () -> Unit) {
+fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, onSaved: () -> Unit, onStatuses: () -> Unit) {
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -174,6 +174,7 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
             }
             item(key = "summon") { SummonCard(state, vm) }
             state.post?.let { post -> item(key = "post") { ResultCard(post, state, vm) } }
+            item(key = "whatsapp") { StatusEntry(onStatuses) }
             item(key = "loot-title") {
                 LootHeader(grouped = grouped, showToggle = history.isNotEmpty()) {
                     grouped = it
@@ -189,7 +190,7 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
                 history.groupBy { it.owner }.forEach { (owner, entries) ->
                     val open = owner in openCreators
                     item(key = "creator:$owner") {
-                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { loggedIn }) {
+                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { loggedIn && !isWhatsApp(owner) }) {
                             openCreators = if (open) openCreators - owner else openCreators + owner
                         }
                     }
@@ -839,7 +840,7 @@ private fun HistoryRow(e: HistoryEntry, modifier: Modifier = Modifier, inGroup: 
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (inGroup) entryKind(e) else "@${e.owner}", style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (inGroup) entryKind(e) else ownerLabel(e.owner), style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 e.name,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -869,7 +870,40 @@ private fun HistoryRow(e: HistoryEntry, modifier: Modifier = Modifier, inGroup: 
 /** Dentro de un grupo el creador ya está arriba: se muestra qué es cada archivo. */
 private fun entryKind(e: HistoryEntry): String {
     val what = if (e.isVideo) "Vídeo" else "Foto"
-    return if ("_historia_" in e.name) "Historia · $what" else "Publicación · $what"
+    return when {
+        "_estado_" in e.name -> "Estado · $what"
+        "_historia_" in e.name -> "Historia · $what"
+        else -> "Publicación · $what"
+    }
+}
+
+/** Los estados de WhatsApp van al botín con la app como "creador" (los @ de Instagram nunca llevan mayúsculas). */
+private fun isWhatsApp(owner: String) = owner.startsWith("WhatsApp")
+
+private fun ownerLabel(owner: String) = if (isWhatsApp(owner)) owner else "@$owner"
+
+/** Acceso a los estados de WhatsApp: no depende de tener cuenta de Instagram. */
+@Composable
+private fun StatusEntry(onOpen: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Vf.Lair)
+            .border(1.dp, Vf.Border, shape)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(VfIcons.Status, contentDescription = null, tint = Vf.Jade, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Estados de WhatsApp", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
+            Text("Guarda los que ya viste, sin internet", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+        }
+        Text("Abrir", style = MaterialTheme.typography.labelLarge, color = Vf.Jade)
+    }
 }
 
 /** Título del botín con el selector Recientes / Por creador. */
@@ -928,7 +962,7 @@ private fun CreatorRow(owner: String, entries: List<HistoryEntry>, open: Boolean
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("@$owner", style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ownerLabel(owner), style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
                     photos.takeIf { it > 0 }?.let { if (it == 1) "1 foto" else "$it fotos" },

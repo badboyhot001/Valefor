@@ -52,11 +52,14 @@ import io.valefor.ui.home.HomeScreen
 import io.valefor.ui.home.HomeViewModel
 import io.valefor.ui.login.LoginScreen
 import io.valefor.ui.settings.SettingsScreen
+import io.valefor.ui.status.StatusScreen
+import io.valefor.ui.status.StatusViewModel
 import io.valefor.ui.theme.ValeforTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: HomeViewModel by viewModels { HomeViewModel.Factory }
     private val browse: BrowseViewModel by viewModels { BrowseViewModel.Factory }
+    private val statuses: StatusViewModel by viewModels { StatusViewModel.Factory }
     private val container get() = (application as ValeforApp).container
 
     /** Bloqueo con huella: la app queda tapada hasta desbloquear. */
@@ -76,7 +79,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             ValeforTheme {
-                if (locked) LockScreen(onUnlock = ::promptUnlock) else ValeforRoot(vm, browse)
+                if (locked) LockScreen(onUnlock = ::promptUnlock) else ValeforRoot(vm, browse, statuses)
             }
         }
         // La primera vez que se descarga algo, pedir permiso para enseñar el progreso en notificaciones (Android 13+).
@@ -177,10 +180,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Home, Login, Settings, Browse }
+private enum class Screen { Home, Login, Settings, Browse, Status }
 
 @Composable
-private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel) {
+private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     BackHandler(enabled = screen != Screen.Home) {
         if (screen == Screen.Login) vm.onLoginClosed()
@@ -206,7 +209,9 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel) {
                 browse.openSaved()
                 screen = Screen.Browse
             },
+            onStatuses = { screen = Screen.Status },
         )
+        Screen.Status -> StatusScreen(statuses, onBack = { screen = Screen.Home })
         Screen.Browse -> BrowseScreen(
             browse,
             hasStories = vm::hasStories,

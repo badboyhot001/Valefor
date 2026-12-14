@@ -11,6 +11,11 @@ class Prefs(context: Context) {
         get() = sp.getString("favorites", null)
         set(v) = sp.edit { putString("favorites", v) }
 
+    /** Carpeta de estados de WhatsApp concedida (URI del árbol SAF), por paquete. */
+    fun waTree(pkg: String): String? = sp.getString("wa_tree_$pkg", null)
+
+    fun setWaTree(pkg: String, uri: String?) = sp.edit { if (uri == null) remove("wa_tree_$pkg") else putString("wa_tree_$pkg", uri) }
+
     /** Pausa mínima entre peticiones a Instagram (segundos). */
     var minDelaySec: Int
         get() = sp.getInt("min_delay", 3)

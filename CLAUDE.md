@@ -37,6 +37,8 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   la web las da por consultas internas protegidas y **no se intenta saltar esa protección**.
 - `data/FeedRepository.kt`: perfil (las 12 publicaciones incrustadas en el HTML de `instagram.com/<usuario>/`; las rutas
   `feed/user`, `topsearch` y `web_profile_info` dan 404 desde 2026) y guardados (`/api/v1/feed/saved/posts/`).
+- `data/WhatsAppStatuses.kt`: estados de WhatsApp / Business. Solo lee la carpeta `.Statuses` que WhatsApp deja en el
+  móvil (permiso SAF que el usuario concede una vez); sin internet. Se copian a `DCIM/Valefor/WhatsApp`.
 - `data/Favorites.kt`: cuentas con estrella y aviso de publicaciones nuevas (se guardan en `Prefs`).
 - `data/Updates.kt`: avisa de versiones nuevas leyendo las Releases públicas de GitHub (`badboyhot001/Valefor`).
 - `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantallas Home, Login (WebView) y Ajustes.

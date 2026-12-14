@@ -18,6 +18,7 @@ import io.valefor.data.StoriesRepository
 import io.valefor.data.Throttle
 import io.valefor.data.WebBridge
 import io.valefor.data.WebGraphQlExtractor
+import io.valefor.data.WhatsAppStatuses
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -47,6 +48,7 @@ class AppContainer(context: Context) {
     val downloads = MediaDownloader(context, http)
     val history = HistoryStore(context) { prefs.historyLimit }
     val updates = UpdateChecker(http, GITHUB_REPO)
+    val whatsapp = WhatsAppStatuses(context, prefs)
 
     /** Valefor está a la vista (lo marca MainActivity). Si no, el final de una descarga se avisa por notificación. */
     @Volatile
