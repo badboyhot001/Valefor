@@ -27,7 +27,10 @@ class IgLinksTest {
             IgLinks.parse("https://www.instagram.com/stories/usuario.uno/3456789012345678901/?igsh=abc"),
         )
         assertEquals(IgLinks.Link.Story("usuario_dos", null), IgLinks.parse("https://www.instagram.com/stories/usuario_dos/"))
-        assertEquals(IgLinks.Link.Unknown, IgLinks.parse("https://www.instagram.com/usuario/"))
+        assertEquals(IgLinks.Link.Profile("usuario"), IgLinks.parse("https://www.instagram.com/usuario/"))
+        assertEquals(IgLinks.Link.Profile("otro.user"), IgLinks.parse("https://instagram.com/otro.user?igsh=abc"))
+        assertEquals(IgLinks.Link.Unknown, IgLinks.parse("https://www.instagram.com/explore/"))
+        assertEquals(IgLinks.Link.Unknown, IgLinks.parse("https://www.instagram.com/usuario/tagged/"))
     }
 
     @Test
@@ -35,8 +38,8 @@ class IgLinksTest {
         assertEquals(IgLinks.Link.Highlight("17900000000000001"), IgLinks.parse("https://www.instagram.com/stories/highlights/17900000000000001/"))
         val code = Base64.getUrlEncoder().withoutPadding().encodeToString("highlight:17900000000000002".toByteArray())
         assertEquals(IgLinks.Link.Highlight("17900000000000002"), IgLinks.parse("https://www.instagram.com/s/$code?story_media_id=1"))
-        assertEquals(IgLinks.Link.Story("alguien.x"), IgLinks.parse("@alguien.x"))
-        assertEquals(IgLinks.Link.Story("alguien"), IgLinks.parse("  @alguien "))
+        assertEquals(IgLinks.Link.Profile("alguien.x"), IgLinks.parse("@alguien.x"))
+        assertEquals(IgLinks.Link.Profile("alguien"), IgLinks.parse("  @alguien "))
         assertEquals(IgLinks.Link.Unknown, IgLinks.parse("@con espacios"))
     }
 

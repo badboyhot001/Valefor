@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package io.valefor.ui.home
 
 import android.content.ActivityNotFoundException
@@ -70,7 +72,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.valefor.BuildConfig
+import io.valefor.data.Release
+import io.valefor.data.DlStatus
+import io.valefor.data.ItemState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.combinedClickable
 import io.valefor.data.Account
+import io.valefor.data.Favorite
 import io.valefor.data.HistoryEntry
 import io.valefor.data.IgPost
 import io.valefor.data.MediaItem
@@ -85,24 +93,26 @@ import io.valefor.ui.components.PrimaryButton
 import io.valefor.ui.components.SectionTitle
 import io.valefor.ui.components.SigilMark
 import io.valefor.ui.components.StatusDot
-import io.valefor.ui.components.VersionBadge
 import io.valefor.ui.components.VfCard
 import io.valefor.ui.components.VfIcons
 import io.valefor.ui.components.valeforBackdrop
 import io.valefor.ui.theme.Vf
 
 @Composable
-fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, onSaved: () -> Unit) {
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
 
     val listState = rememberLazyListState()
+    var grouped by rememberSaveable { mutableStateOf(vm.prefs.lootGrouped) }
+    var openCreators by remember { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -110,8 +120,10 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
     val postKey = state.post?.let { "${it.kind}:${it.shortcode}" }
     LaunchedEffect(postKey) {
         if (postKey == null) return@LaunchedEffect
-        // Orden de la lista: cabecera, sesión, [historias], [portapapeles], invocar, resultado.
-        val index = 2 + (if (loggedIn) 1 else 0) + (if (state.clipboardSuggestion != null) 1 else 0) + 1
+        // Orden: cabecera, [actualización], sesión, [historias], [favoritos], [portapapeles], invocar, resultado.
+        val index = 2 + (if (state.update != null) 1 else 0) + (if (loggedIn) 1 else 0) +
+            (if (loggedIn && favorites.isNotEmpty()) 1 else 0) +
+            (if (state.clipboardSuggestion != null) 1 else 0) + 1
         listState.animateScrollToItem(index)
     }
 
@@ -136,7 +148,12 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item(key = "header") { Header(onSettings) }
+            item(key = "header") { Header(onSettings, onSaved = onSaved.takeIf { loggedIn }) }
+            state.update?.let { release ->
+                item(key = "update") {
+                    UpdateCard(release, onGet = { openUrl(context, release.apkUrl) }, onDismiss = vm::dismissUpdate)
+                }
+            }
             item(key = "session") {
                 SessionCard(
                     loggedIn = loggedIn,
@@ -149,18 +166,39 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
                 )
             }
             if (loggedIn) {
-                item(key = "stories") { StoriesTray(state, onOpen = vm::openReel, onRefresh = { vm.loadTray(force = true) }) }
+                item(key = "stories") { StoriesTray(state, vm) }
+                if (favorites.isNotEmpty()) item(key = "favorites") { FavoritesCard(favorites, state, vm) }
             }
             state.clipboardSuggestion?.let { url ->
                 item(key = "clip") { ClipboardBanner(url, onAccept = vm::acceptSuggestion, onDismiss = vm::dismissSuggestion) }
             }
             item(key = "summon") { SummonCard(state, vm) }
             state.post?.let { post -> item(key = "post") { ResultCard(post, state, vm) } }
-            item(key = "loot-title") { SectionTitle("Botín reciente", Modifier.padding(top = 8.dp, start = 4.dp)) }
+            item(key = "loot-title") {
+                LootHeader(grouped = grouped, showToggle = history.isNotEmpty()) {
+                    grouped = it
+                    vm.prefs.lootGrouped = it
+                }
+            }
             if (history.isEmpty()) {
-                item(key = "loot-empty") { EmptyLoot() }
-            } else {
+                item(key = "loot-empty") { EmptyLoot(disabled = vm.prefs.historyLimit == 0) }
+            } else if (!grouped) {
                 items(history, key = { it.uri }) { entry -> HistoryRow(entry) { openEntry(context, entry) } }
+            } else {
+                // Por creador: el más reciente primero; al tocarlo se despliegan sus archivos.
+                history.groupBy { it.owner }.forEach { (owner, entries) ->
+                    val open = owner in openCreators
+                    item(key = "creator:$owner") {
+                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { loggedIn }) {
+                            openCreators = if (open) openCreators - owner else openCreators + owner
+                        }
+                    }
+                    if (open) {
+                        items(entries, key = { "creator:$owner:${it.uri}" }) { entry ->
+                            HistoryRow(entry, Modifier.padding(start = 18.dp), inGroup = true) { openEntry(context, entry) }
+                        }
+                    }
+                }
             }
         }
         // Banda oscura tras la barra de estado: lo que se desplaza no se mezcla con la hora y los iconos.
@@ -175,17 +213,27 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit) {
 }
 
 @Composable
-private fun Header(onSettings: () -> Unit) {
+private fun Header(onSettings: () -> Unit, onSaved: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         SigilMark(46.dp, glow = true)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("VALEFOR", style = MaterialTheme.typography.displaySmall, color = Vf.Text)
-            Text("Familiar de descargas", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+            Text("VALEFOR", style = MaterialTheme.typography.displaySmall, color = Vf.Text, maxLines = 1, softWrap = false)
+            Text(
+                "Familiar de descargas · v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodySmall,
+                color = Vf.TextDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        VersionBadge("v${BuildConfig.VERSION_NAME}")
+        if (onSaved != null) {
+            IconButton(onClick = onSaved) {
+                Icon(VfIcons.Bookmark, contentDescription = "Tus guardados", tint = Vf.Text, modifier = Modifier.size(23.dp))
+            }
+        }
         IconButton(onClick = onSettings) {
-            Icon(VfIcons.Gear, contentDescription = "Ajustes", tint = Vf.TextDim, modifier = Modifier.size(22.dp))
+            Icon(VfIcons.Gear, contentDescription = "Ajustes", tint = Vf.Text, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -202,6 +250,7 @@ private fun SessionCard(
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val others = accounts.filter { it.id != activeId }
+    val expired = accounts.firstOrNull { it.id == activeId }?.expired == true
     VfCard {
         if (loggedIn) {
             Row(
@@ -222,9 +271,13 @@ private fun SessionCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(Vf.Success)
+                        StatusDot(if (expired) Vf.Danger else Vf.Success)
                         Spacer(Modifier.width(8.dp))
-                        Text("Sesión activa · solo en este móvil", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+                        Text(
+                            if (expired) "Sesión caducada" else "Sesión activa · solo en este móvil",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (expired) Vf.Danger else Vf.TextDim,
+                        )
                     }
                 }
                 Text(
@@ -237,6 +290,14 @@ private fun SessionCard(
                     color = Vf.Jade,
                     modifier = Modifier.padding(start = 8.dp),
                 )
+            }
+            if (expired) {
+                Text(
+                    "Instagram ya no acepta esta sesión (caducó o la cerraste en otro sitio). Entra otra vez con esta cuenta.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextDim,
+                )
+                PrimaryButton("Volver a entrar", onClick = onAdd, modifier = Modifier.fillMaxWidth())
             }
             if (open) {
                 others.forEach { a ->
@@ -322,7 +383,7 @@ private fun SummonCard(state: HomeUiState, vm: HomeViewModel) {
             onValueChange = vm::onInput,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text("Enlace, o @usuario para sus historias", color = Vf.TextMuted) },
+            placeholder = { Text("Enlace, o @usuario para ver su perfil", color = Vf.TextMuted) },
             leadingIcon = { Icon(VfIcons.Link, contentDescription = null, tint = Vf.TextDim, modifier = Modifier.size(20.dp)) },
             trailingIcon = if (state.input.isNotEmpty()) {
                 {
@@ -369,7 +430,7 @@ private fun SummonCard(state: HomeUiState, vm: HomeViewModel) {
                     vm.summon()
                 },
                 icon = VfIcons.Summon,
-                enabled = state.input.isNotBlank() && !state.downloading,
+                enabled = state.input.isNotBlank(),
                 loading = state.loading,
                 modifier = Modifier.weight(1.5f),
             )
@@ -402,14 +463,15 @@ private fun ago(seconds: Long): String {
 }
 
 @Composable
-private fun StoriesTray(state: HomeUiState, onOpen: (StoryReel) -> Unit, onRefresh: () -> Unit) {
+private fun StoriesTray(state: HomeUiState, vm: HomeViewModel) {
+    val selecting = state.bulkSelected.isNotEmpty()
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Historias de tus seguidos", Modifier.weight(1f))
             if (state.trayLoading) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = Vf.Jade, strokeWidth = 2.dp)
             } else {
-                IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { vm.loadTray(force = true) }, modifier = Modifier.size(32.dp)) {
                     Icon(VfIcons.Refresh, contentDescription = "Recargar", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
                 }
             }
@@ -422,21 +484,51 @@ private fun StoriesTray(state: HomeUiState, onOpen: (StoryReel) -> Unit, onRefre
             state.tray.isEmpty() -> Spacer(Modifier.height(78.dp))
             else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(state.tray, key = { it.userId }) { reel ->
-                    StoryBubble(reel, opening = state.openingReel == reel.userId, enabled = !state.downloading) { onOpen(reel) }
+                    StoryBubble(
+                        reel,
+                        opening = state.openingReel == reel.userId,
+                        checked = reel.userId in state.bulkSelected,
+                        enabled = state.bulkText == null,
+                        onClick = { if (selecting) vm.toggleBulk(reel) else vm.openReel(reel) },
+                        onLongClick = { vm.toggleBulk(reel) },
+                    )
                 }
             }
         }
-        Text(
-            "Valefor no marca las historias como vistas.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Vf.TextMuted,
-        )
+        when {
+            state.bulkText != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = Vf.Jade, strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(state.bulkText, style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+            }
+            selecting -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton("Cancelar", onClick = vm::clearBulk, icon = VfIcons.Close, modifier = Modifier.weight(1f))
+                PrimaryButton(
+                    "Bajar ${state.bulkSelected.size} ${if (state.bulkSelected.size == 1) "cuenta" else "cuentas"}",
+                    onClick = vm::downloadBulk,
+                    icon = VfIcons.Download,
+                    modifier = Modifier.weight(1.4f),
+                )
+            }
+            else -> Text(
+                "Mantén pulsado un círculo para bajar las historias de varias cuentas de golpe. Valefor no las marca como vistas.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Vf.TextMuted,
+            )
+        }
     }
 }
 
 /** Círculo de historia: anillo jade→cian→bronce si hay sin ver, borde apagado si ya las viste. */
 @Composable
-private fun StoryBubble(reel: StoryReel, opening: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun StoryBubble(
+    reel: StoryReel,
+    opening: Boolean,
+    checked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val ring = if (reel.seen) {
         Brush.linearGradient(listOf(Vf.Border, Vf.Border))
     } else {
@@ -446,7 +538,7 @@ private fun StoryBubble(reel: StoryReel, opening: Boolean, enabled: Boolean, onC
         Modifier
             .width(68.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -469,6 +561,11 @@ private fun StoryBubble(reel: StoryReel, opening: Boolean, enabled: Boolean, onC
                     CircularProgressIndicator(Modifier.size(22.dp), color = Vf.Jade, strokeWidth = 2.dp)
                 }
             }
+            if (checked) {
+                Box(Modifier.matchParentSize().background(Vf.Jade.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                    Icon(VfIcons.Check, contentDescription = "Marcada", tint = Vf.OnJade, modifier = Modifier.size(26.dp))
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -485,6 +582,13 @@ private fun StoryBubble(reel: StoryReel, opening: Boolean, enabled: Boolean, onC
 private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
     VfCard(accent = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { vm.requestProfile(post.owner) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             Avatar(post.ownerPic, 38.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -501,11 +605,14 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                     color = Vf.TextDim,
                 )
             }
-            IconButton(onClick = vm::clearPost, enabled = !state.downloading) {
+            }
+            IconButton(onClick = vm::clearPost) {
                 Icon(VfIcons.Close, contentDescription = "Cerrar", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
             }
         }
         post.caption?.let {
+            val clipboard = LocalClipboardManager.current
+            val ctx = LocalContext.current
             Text(
                 if (post.kind == PostKind.Highlight) "«$it»" else it,
                 style = MaterialTheme.typography.bodySmall,
@@ -513,6 +620,20 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (post.kind == PostKind.Post) {
+                Text(
+                    "Copiar texto",
+                    color = Vf.Jade,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            clipboard.setText(AnnotatedString(it))
+                            Toast.makeText(ctx, "Texto copiado", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
         }
         MediaGrid(post, state, vm::toggle)
         if (post.items.size > 1 || post.kind != PostKind.Post) {
@@ -524,7 +645,7 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !state.downloading) { vm.selectAll(!all) }
+                        .clickable { vm.selectAll(!all) }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
                 Spacer(Modifier.weight(1f))
@@ -562,7 +683,7 @@ private fun MediaGrid(post: IgPost, state: HomeUiState, onToggle: (Int) -> Unit)
                             item,
                             state.itemStates[item.index],
                             selected = item.index in state.selected,
-                            selectable = !state.downloading,
+                            selectable = state.itemStates[item.index]?.active != true,
                             ratio = if (isStories) 9f / 16f else 1f,
                             modifier = Modifier.weight(1f),
                             timeLabel = if (post.kind == PostKind.Stories) ago(item.takenAt) else null,
@@ -682,7 +803,7 @@ private fun MediaThumb(
 }
 
 @Composable
-private fun EmptyLoot() {
+private fun EmptyLoot(disabled: Boolean) {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -690,7 +811,8 @@ private fun EmptyLoot() {
         SigilMark(64.dp, alpha = 0.28f)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Aún no hay botín.\nComparte un enlace desde Instagram o pégalo arriba.",
+            if (disabled) "La lista está desactivada en Ajustes › Botín.\nLo descargado sigue yendo a la galería."
+            else "Aún no hay botín.\nComparte un enlace desde Instagram o pégalo arriba.",
             style = MaterialTheme.typography.bodySmall,
             color = Vf.TextMuted,
             textAlign = TextAlign.Center,
@@ -699,10 +821,10 @@ private fun EmptyLoot() {
 }
 
 @Composable
-private fun HistoryRow(e: HistoryEntry, onClick: () -> Unit) {
+private fun HistoryRow(e: HistoryEntry, modifier: Modifier = Modifier, inGroup: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Vf.Lair)
@@ -717,7 +839,7 @@ private fun HistoryRow(e: HistoryEntry, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("@${e.owner}", style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (inGroup) entryKind(e) else "@${e.owner}", style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 e.name,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -744,6 +866,170 @@ private fun HistoryRow(e: HistoryEntry, onClick: () -> Unit) {
     }
 }
 
+/** Dentro de un grupo el creador ya está arriba: se muestra qué es cada archivo. */
+private fun entryKind(e: HistoryEntry): String {
+    val what = if (e.isVideo) "Vídeo" else "Foto"
+    return if ("_historia_" in e.name) "Historia · $what" else "Publicación · $what"
+}
+
+/** Título del botín con el selector Recientes / Por creador. */
+@Composable
+private fun LootHeader(grouped: Boolean, showToggle: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        SectionTitle("Botín reciente", Modifier.weight(1f))
+        if (showToggle) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Vf.Cave)
+                    .border(1.dp, Vf.Border, RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+            ) {
+                LootTab("Recientes", selected = !grouped) { onChange(false) }
+                LootTab("Por creador", selected = grouped) { onChange(true) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LootTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (selected) Vf.OnJade else Vf.TextDim,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Vf.Jade else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+/** Un creador del botín: miniatura de lo último, cuántos archivos y cuándo. Al tocarlo se despliega. */
+@Composable
+private fun CreatorRow(owner: String, entries: List<HistoryEntry>, open: Boolean, onProfile: (() -> Unit)?, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    val latest = entries.first()
+    val videos = entries.count { it.isVideo }
+    val photos = entries.size - videos
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (open) Vf.Cave else Vf.Lair)
+            .border(1.dp, if (open) Vf.Jade.copy(alpha = 0.4f) else Vf.Border, shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(52.dp).clip(CircleShape).background(Vf.Cave), contentAlignment = Alignment.Center) {
+            AsyncImage(model = Uri.parse(latest.uri), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("@$owner", style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    photos.takeIf { it > 0 }?.let { if (it == 1) "1 foto" else "$it fotos" },
+                    videos.takeIf { it > 0 }?.let { if (it == 1) "1 vídeo" else "$it vídeos" },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = Vf.TextDim,
+            )
+        }
+        Text(
+            if (open) "Ocultar" else "${entries.size}",
+            style = MaterialTheme.typography.labelLarge,
+            color = Vf.Jade,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+        if (onProfile != null) {
+            IconButton(onClick = onProfile, modifier = Modifier.size(36.dp)) {
+                Icon(VfIcons.User, contentDescription = "Ver perfil de @$owner", tint = Vf.TextDim, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+/** Cuentas con estrella. El punto avisa de historias activas o de publicaciones que aún no viste. */
+@Composable
+private fun FavoritesCard(favorites: List<Favorite>, state: HomeUiState, vm: HomeViewModel) {
+    VfCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("Favoritos", Modifier.weight(1f))
+            if (state.favCheckText != null) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Vf.Jade, strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = vm::checkFavorites, modifier = Modifier.size(32.dp)) {
+                    Icon(VfIcons.Refresh, contentDescription = "Buscar novedades", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(favorites, key = { it.username }) { f ->
+                val story = state.tray.firstOrNull { it.username.equals(f.username, ignoreCase = true) && !it.seen } != null
+                FavoriteBubble(f, story, onClick = { vm.requestProfile(f.username) })
+            }
+        }
+        Text(
+            state.favCheckText ?: "Toca para ver su perfil. El punto bronce marca publicaciones nuevas; el jade, historias sin ver. ↻ busca novedades.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (state.favCheckText != null) Vf.TextDim else Vf.TextMuted,
+        )
+    }
+}
+
+@Composable
+private fun FavoriteBubble(f: Favorite, story: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .width(68.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(62.dp)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(BorderStroke(1.5.dp, if (f.hasNew) Vf.Bronze else Vf.Border), CircleShape)
+                    .padding(4.dp)
+                    .clip(CircleShape)
+                    .background(Vf.Cave),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (f.picUrl != null) {
+                    AsyncImage(model = f.picUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    SigilMark(30.dp, alpha = 0.6f)
+                }
+            }
+            if (f.hasNew || story) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(Vf.Obsidian)
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(if (f.hasNew) Vf.Bronze else Vf.Jade),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            f.username,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (f.hasNew || story) Vf.Text else Vf.TextDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private fun openEntry(context: Context, e: HistoryEntry) {
     val intent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(Uri.parse(e.uri), e.mime)
@@ -754,5 +1040,34 @@ private fun openEntry(context: Context, e: HistoryEntry) {
         Toast.makeText(context, "No hay app para abrir este archivo", Toast.LENGTH_SHORT).show()
     } catch (_: SecurityException) {
         Toast.makeText(context, "El archivo ya no está en la galería", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Aviso de versión nueva publicada en GitHub. */
+@Composable
+private fun UpdateCard(release: Release, onGet: () -> Unit, onDismiss: () -> Unit) {
+    VfCard(accent = true) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Valefor ${release.version} disponible", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
+                Text(
+                    "Se instala encima de la tuya, sin perder nada.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextDim,
+                )
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(VfIcons.Close, contentDescription = "Ocultar", tint = Vf.TextDim, modifier = Modifier.size(16.dp))
+            }
+        }
+        PrimaryButton("Descargar la nueva versión", onClick = onGet, icon = VfIcons.Download, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+private fun openUrl(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "No hay navegador para abrir el enlace", Toast.LENGTH_SHORT).show()
     }
 }

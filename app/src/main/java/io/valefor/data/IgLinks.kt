@@ -16,6 +16,12 @@ object IgLinks {
     private val storyRegex = Regex("""instagram\.com/stories/([A-Za-z0-9_.]+)(?:/(\d+))?""", IC)
     private val shortStoryRegex = Regex("""instagram\.com/s/([A-Za-z0-9_\-=%]+)""", IC)
     private val usernameRegex = Regex("""^@([A-Za-z0-9_.]{1,30})$""")
+    private val profileRegex = Regex("""(?:instagram\.com|instagr\.am)/([A-Za-z0-9_.]{1,30})/?(?:[?#].*)?$""", IC)
+    /** Primeras partes de ruta que no son cuentas. */
+    private val reserved = setOf(
+        "p", "reel", "reels", "tv", "stories", "explore", "accounts", "direct", "share", "s", "about", "legal",
+        "developer", "web", "api", "graphql", "challenge", "privacy", "terms", "emails", "session", "your_activity",
+    )
 
     sealed interface Link {
         data class Post(val shortcode: String) : Link
@@ -23,6 +29,8 @@ object IgLinks {
         /** Historias de una cuenta. [storyPk] es la historia concreta del enlace, si venía. */
         data class Story(val username: String, val storyPk: String? = null) : Link
         data class Highlight(val id: String) : Link
+        /** Perfil de una cuenta: "@usuario" o instagram.com/usuario/. */
+        data class Profile(val username: String) : Link
         data object Unknown : Link
     }
 
@@ -32,7 +40,7 @@ object IgLinks {
 
     fun parse(input: String): Link {
         val text = input.trim()
-        usernameRegex.find(text)?.let { return Link.Story(it.groupValues[1]) }
+        usernameRegex.find(text)?.let { return Link.Profile(it.groupValues[1]) }
         // El orden importa: "share/reel/X" o "stories/highlights/X" encajarían también en las reglas genéricas.
         if (shareRegex.containsMatchIn(text)) return Link.Share(text)
         highlightRegex.find(text)?.let { return Link.Highlight(it.groupValues[1]) }
@@ -41,6 +49,10 @@ object IgLinks {
         }
         shortStoryRegex.find(text)?.let { m -> decodeShortHighlight(m.groupValues[1])?.let { return Link.Highlight(it) } }
         postRegex.find(text)?.let { return Link.Post(it.groupValues[1]) }
+        profileRegex.find(text)?.let { m ->
+            val name = m.groupValues[1]
+            if (name.lowercase() !in reserved) return Link.Profile(name)
+        }
         return Link.Unknown
     }
 

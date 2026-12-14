@@ -2,7 +2,12 @@ package io.valefor
 
 import android.content.Context
 import android.webkit.WebSettings
+import io.valefor.data.DownloadCenter
 import io.valefor.data.ExtractorChain
+import io.valefor.data.FavoritesStore
+import io.valefor.data.FeedRepository
+import io.valefor.data.SaveOptions
+import io.valefor.data.UpdateChecker
 import io.valefor.data.HistoryStore
 import io.valefor.data.InstagramClient
 import io.valefor.data.MediaDownloader
@@ -37,8 +42,25 @@ class AppContainer(context: Context) {
     val ig = InstagramClient(http, session, throttle, bridge)
     val extractors = ExtractorChain(listOf(SessionApiExtractor(ig, session), WebGraphQlExtractor(ig, session)))
     val stories = StoriesRepository(ig, session)
+    val feeds = FeedRepository(ig, session)
+    val favorites = FavoritesStore(prefs)
     val downloads = MediaDownloader(context, http)
-    val history = HistoryStore(context)
+    val history = HistoryStore(context) { prefs.historyLimit }
+    val updates = UpdateChecker(http, GITHUB_REPO)
+
+    /** Valefor está a la vista (lo marca MainActivity). Si no, el final de una descarga se avisa por notificación. */
+    @Volatile
+    var uiVisible = false
+
+    val downloadCenter = DownloadCenter(
+        downloads = downloads,
+        history = history,
+        options = { SaveOptions(perAccountFolder = prefs.perAccountFolder, maxQuality = prefs.maxQuality) },
+        onBusyChanged = { busy, summary ->
+            if (busy) DownloadService.start(context)
+            else if (summary != null && !uiVisible) DownloadService.notifyDone(context, summary)
+        },
+    )
 
     suspend fun refreshProfile() {
         if (!session.isLoggedIn()) return
@@ -55,6 +77,8 @@ class AppContainer(context: Context) {
     private suspend fun resetBridge() = withContext(Dispatchers.Main) { bridge.reset() }
 
     private companion object {
+        const val GITHUB_REPO = "badboyhot001/Valefor"
+
         /** El del WebView del sistema, sin las marcas de WebView: así el login y las peticiones parecen el mismo Chrome. */
         fun browserUserAgent(context: Context): String =
             runCatching { WebSettings.getDefaultUserAgent(context) }

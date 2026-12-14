@@ -122,7 +122,7 @@ class InstagramClient(
     }
 
     /** Una página HTML de instagram.com, pedida desde el navegador interno con la sesión. */
-    private suspend fun getPage(url: String): String {
+    suspend fun getPage(url: String): String {
         throttle.await()
         val r = try {
             bridge.fetch("GET", url, mapOf("Accept" to "text/html,application/xhtml+xml"), null)
@@ -144,6 +144,7 @@ class InstagramClient(
         )
         if (finalPath.startsWith("/accounts/login")) throw IgException.SessionExpired()
         if (r.status == 429) throw IgException.RateLimited()
+        if (r.status == 404) throw IgException.NotFound()
         if (r.status !in 200..299) throw IgException.Parse("HTTP ${r.status}")
         return r.body
     }

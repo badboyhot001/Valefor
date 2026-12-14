@@ -33,6 +33,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import android.app.KeyguardManager
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import io.valefor.BuildConfig
 import io.valefor.ui.components.AccountRow
 import io.valefor.data.Account
@@ -63,6 +74,7 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
     var removing by remember { mutableStateOf<Account?>(null) }
     var delay by remember { mutableFloatStateOf(vm.prefs.minDelaySec.toFloat()) }
     var clip by remember { mutableStateOf(vm.prefs.clipboardDetect) }
+    var historyLimit by remember { mutableIntStateOf(vm.prefs.historyLimit) }
     val diag by DiagLog.entries.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
 
@@ -158,6 +170,57 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
             }
 
             VfCard {
+                SectionTitle("Descargas")
+                SettingSwitch(
+                    "Modo rápido al compartir",
+                    "Al compartir desde Instagram a Valefor, se descarga todo sin tocar nada más.",
+                    initial = vm.prefs.quickShare,
+                ) { vm.prefs.quickShare = it }
+                SettingSwitch(
+                    "Vídeo en máxima calidad",
+                    "Si Instagram tiene una versión mejor (1080p), Valefor baja imagen y audio y los une. Gasta algo más de datos.",
+                    initial = vm.prefs.maxQuality,
+                ) { vm.prefs.maxQuality = it }
+                SettingSwitch(
+                    "Una carpeta por cuenta",
+                    "Guarda en DCIM/Valefor/<cuenta> en vez de todo junto. En la galería sale un álbum por cuenta.",
+                    initial = vm.prefs.perAccountFolder,
+                ) { vm.prefs.perAccountFolder = it }
+                Text(
+                    "Las descargas siguen aunque salgas de Valefor; verás el progreso en las notificaciones.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextMuted,
+                )
+            }
+
+            VfCard {
+                SectionTitle("Privacidad")
+                val context = LocalContext.current
+                SettingSwitch(
+                    "Bloqueo con huella",
+                    "Pide tu huella o el PIN del móvil para abrir Valefor. Útil ahora que guarda varias sesiones.",
+                    initial = vm.prefs.appLock,
+                    allow = { on ->
+                        val secure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+                        if (on && !secure) {
+                            Toast.makeText(context, "Primero pon un bloqueo de pantalla (PIN, patrón o huella) en el móvil.", Toast.LENGTH_LONG).show()
+                        }
+                        !on || secure
+                    },
+                ) { vm.prefs.appLock = it }
+            }
+
+            VfCard {
+                SectionTitle("Actualizaciones")
+                SettingSwitch(
+                    "Avisar de versiones nuevas",
+                    "Una vez al día mira en GitHub si hay una versión nueva de Valefor. Solo consulta la lista pública de versiones.",
+                    initial = vm.prefs.updateCheck,
+                ) { vm.prefs.updateCheck = it }
+                GhostButton("Buscar ahora", onClick = { vm.checkUpdates(force = true) }, icon = VfIcons.Refresh, modifier = Modifier.fillMaxWidth())
+            }
+
+            VfCard {
                 SectionTitle("Portapapeles")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -190,6 +253,26 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
                 SectionTitle("Botín")
                 Text("Fotos y vídeos  →  DCIM/Valefor", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = Vf.TextDim)
                 Text("En la galería aparece como el álbum «Valefor».", style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
+                Text("Botín reciente recuerda", style = MaterialTheme.typography.titleSmall, color = Vf.Text, modifier = Modifier.padding(top = 6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HISTORY_LIMITS.forEach { n ->
+                        LimitChip(
+                            text = if (n == 0) "Nada" else "$n",
+                            selected = n == historyLimit,
+                            onClick = {
+                                historyLimit = n
+                                vm.setHistoryLimit(n)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Text(
+                    if (historyLimit == 0) "No se guarda la lista de descargas."
+                    else "Las últimas $historyLimit descargas; las más antiguas salen de la lista solas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextMuted,
+                )
                 GhostButton("Vaciar historial", onClick = vm::clearHistory, icon = VfIcons.Trash, modifier = Modifier.fillMaxWidth())
                 Text("Solo borra la lista. Los archivos se quedan en la galería.", style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
             }
@@ -245,5 +328,58 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+private val HISTORY_LIMITS = listOf(0, 25, 50, 100, 200)
+
+@Composable
+private fun LimitChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(if (selected) Vf.Jade.copy(alpha = 0.16f) else Vf.Cave)
+            .border(1.dp, if (selected) Vf.Jade else Vf.Border, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = if (selected) Vf.Jade else Vf.TextDim)
+    }
+}
+
+/** Interruptor con título y explicación. [allow] puede impedir el cambio (devuelve false). */
+@Composable
+private fun SettingSwitch(
+    title: String,
+    detail: String,
+    initial: Boolean,
+    allow: (Boolean) -> Boolean = { true },
+    onChange: (Boolean) -> Unit,
+) {
+    var on by remember { mutableStateOf(initial) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = Vf.Text)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = on,
+            onCheckedChange = {
+                if (allow(it)) {
+                    on = it
+                    onChange(it)
+                }
+            },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Vf.OnJade,
+                checkedTrackColor = Vf.Jade,
+                uncheckedThumbColor = Vf.TextDim,
+                uncheckedTrackColor = Vf.Cave,
+                uncheckedBorderColor = Vf.Border,
+            ),
+        )
     }
 }

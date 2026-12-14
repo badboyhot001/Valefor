@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sigilo de Valefor para la barra de notificaciones (blanco, sin anillo). Fuente: assets/brand/sigil.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path android:pathData="M36,31 L43,17 L50,28 L57,17 L64,31" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M26,43 H74" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" />
+    <path android:pathData="M50,28 V72" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" />
+    <path android:pathData="M37,59 L50,72 L63,59" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M36,84 H64" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" />
+    <path android:pathData="M19,43 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M69,43 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" android:fillColor="#FFFFFFFF" />
+</vector>

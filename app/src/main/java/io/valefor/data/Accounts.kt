@@ -15,12 +15,16 @@ data class Account(
     val picUrl: String?,
     val cookies: String,
     val addedAt: Long,
+    /** Instagram rechazó esta sesión (la cerraste en otro sitio o caducó): hay que volver a entrar. */
+    val expired: Boolean = false,
 ) {
     val profile: Profile get() = Profile(username, fullName, picUrl)
     val label: String get() = profile.displayName ?: "Cuenta $id"
 
     /** Sin la cookie de sesión no se puede volver a ella: hay que entrar de nuevo. */
-    val hasSession: Boolean get() = parseCookies(cookies).any { it.first == "sessionid" && it.second.isNotBlank() }
+    val hasSession: Boolean get() = sessionCookie != null && !expired
+
+    val sessionCookie: String? get() = parseCookies(cookies).firstOrNull { it.first == "sessionid" }?.second?.takeIf { it.isNotBlank() }
 }
 
 object AccountCodec {
@@ -33,7 +37,8 @@ object AccountCodec {
                     .put("full_name", a.fullName ?: JSONObject.NULL)
                     .put("pic", a.picUrl ?: JSONObject.NULL)
                     .put("cookies", a.cookies)
-                    .put("added", a.addedAt),
+                    .put("added", a.addedAt)
+                    .put("expired", a.expired),
             )
         }
     }.toString()
@@ -48,6 +53,7 @@ object AccountCodec {
                 picUrl = o.str("pic"),
                 cookies = o.optString("cookies"),
                 addedAt = o.optLong("added"),
+                expired = o.optBoolean("expired"),
             )
         }
     }.getOrDefault(emptyList())

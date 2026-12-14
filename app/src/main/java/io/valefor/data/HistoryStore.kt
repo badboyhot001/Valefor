@@ -18,16 +18,29 @@ data class HistoryEntry(
     val time: Long,
 )
 
-/** "Botín reciente": lista de lo último descargado. Solo la lista; los archivos están en la galería. */
-class HistoryStore(context: Context) {
+/**
+ * "Botín reciente": lista de lo último descargado, con un máximo ajustable ([limit], 0 = no guardar).
+ * Solo la lista; los archivos están en la galería y no se tocan al recortarla.
+ */
+class HistoryStore(context: Context, private val limit: () -> Int) {
     private val file = File(context.filesDir, "history.json")
     private val _entries = MutableStateFlow(load())
     val entries: StateFlow<List<HistoryEntry>> = _entries.asStateFlow()
 
     @Synchronized
     fun add(entry: HistoryEntry) {
-        _entries.value = (listOf(entry) + _entries.value.filterNot { it.uri == entry.uri }).take(MAX)
+        _entries.value = (listOf(entry) + _entries.value.filterNot { it.uri == entry.uri }).take(limit())
         save()
+    }
+
+    /** Aplica un límite nuevo al momento: si es menor, se quitan las entradas más antiguas. */
+    @Synchronized
+    fun trim() {
+        val max = limit()
+        if (_entries.value.size > max) {
+            _entries.value = _entries.value.take(max)
+            save()
+        }
     }
 
     @Synchronized
@@ -49,7 +62,7 @@ class HistoryStore(context: Context) {
                 time = it.optLong("time"),
             )
         }
-    }.getOrDefault(emptyList())
+    }.getOrDefault(emptyList()).take(limit())
 
     private fun save() {
         val arr = JSONArray()
@@ -60,9 +73,5 @@ class HistoryStore(context: Context) {
             )
         }
         runCatching { file.writeText(arr.toString()) }
-    }
-
-    private companion object {
-        const val MAX = 80
     }
 }

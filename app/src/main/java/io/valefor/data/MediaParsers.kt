@@ -28,6 +28,7 @@ object MediaParsers {
             takenAt = item.optLong("taken_at"),
             items = media,
             source = source,
+            ownerId = user?.str("pk") ?: user?.str("pk_id"),
         )
     }
 
@@ -42,11 +43,41 @@ object MediaParsers {
         val takenAt = n.optLong("taken_at")
         return when {
             isVideo && video != null ->
-                MediaItem(0, true, video.url, thumb?.url ?: video.url, video.width, video.height, id, takenAt)
+                MediaItem(0, true, video.url, thumb?.url ?: video.url, video.width, video.height, id, takenAt, dash = n.str("video_dash_manifest"))
             bestImage != null ->
                 MediaItem(0, false, bestImage.url, thumb?.url ?: bestImage.url, bestImage.width, bestImage.height, id, takenAt)
             else -> null
         }
+    }
+
+    // ---- Perfil (HTML de instagram.com/<usuario>/) y guardados (/api/v1/feed/saved/posts/) ----
+
+    /** Publicaciones de la conexión "user_timeline" incrustada en la página del perfil. */
+    fun profileTimeline(timeline: JSONObject, source: String): List<IgPost> =
+        timeline.optJSONArray("edges")?.objects().orEmpty()
+            .mapNotNull { it.optJSONObject("node") }
+            .mapNotNull { runCatching { fromApiItem(it, source) }.getOrNull() }
+
+    /** Dueño de una publicación en formato API (también vale para el perfil). */
+    fun userOf(item: JSONObject): IgUser? {
+        val u = item.optJSONObject("user") ?: return null
+        val username = u.str("username") ?: return null
+        return IgUser(
+            pk = u.str("pk") ?: u.str("pk_id") ?: u.str("id"),
+            username = username,
+            fullName = u.str("full_name"),
+            picUrl = u.optJSONObject("hd_profile_pic_url_info")?.str("url") ?: u.str("profile_pic_url"),
+            isPrivate = u.optBoolean("is_private"),
+        )
+    }
+
+    /** Tus guardados: cada elemento trae la publicación dentro de "media". */
+    fun savedFeed(json: JSONObject, source: String): FeedPage {
+        val posts = json.optJSONArray("items")?.objects().orEmpty()
+            .mapNotNull { it.optJSONObject("media") }
+            .mapNotNull { runCatching { fromApiItem(it, source) }.getOrNull() }
+        val next = json.str("next_max_id")?.takeIf { json.optBoolean("more_available") }
+        return FeedPage(user = null, posts = posts, nextMaxId = next)
     }
 
     // ---- Historias (/api/v1/feed/reels_tray/ y /api/v1/feed/reels_media/) ----
@@ -67,7 +98,7 @@ object MediaParsers {
                 seen = latest > 0 && r.optLong("seen") >= latest,
                 count = r.optInt("media_count"),
                 // Los ids no caben en un double: se leen como texto/Long, nunca como número de coma flotante.
-                mediaIds = ids?.let { a -> (0 until a.length()).mapNotNull { i -> a.opt(i)?.toString()?.takeIf { it.all(Char::isDigit) } } }.orEmpty(),
+                mediaIds = digitIds(ids),
             )
         }.sortedWith(compareBy<StoryReel> { it.seen }.thenByDescending { it.latestAt })
 
@@ -87,6 +118,7 @@ object MediaParsers {
             caption = if (kind == PostKind.Highlight) reel.str("title") else null,
             kind = kind,
             source = source,
+            ownerId = user?.str("pk") ?: user?.str("pk_id"),
         )
     }
 
@@ -99,6 +131,7 @@ object MediaParsers {
         caption: String? = null,
         kind: PostKind = PostKind.Stories,
         source: String,
+        ownerId: String? = if (kind == PostKind.Stories) reelId else null,
     ): IgPost {
         val prefix = if (kind == PostKind.Highlight) "destacada" else "historia"
         val media = items
@@ -114,8 +147,13 @@ object MediaParsers {
             items = media,
             source = source,
             kind = kind,
+            ownerId = ownerId,
         )
     }
+
+    /** Ids grandes como texto: no caben en un double. */
+    private fun digitIds(a: JSONArray?): List<String> =
+        a?.let { (0 until it.length()).mapNotNull { i -> it.opt(i)?.toString()?.takeIf { s -> s.isNotEmpty() && s.all(Char::isDigit) } } }.orEmpty()
 
     private fun stamp(seconds: Long): String =
         if (seconds <= 0) "0" else SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(seconds * 1000))

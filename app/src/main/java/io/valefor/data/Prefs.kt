@@ -6,10 +6,63 @@ import androidx.core.content.edit
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("valefor", Context.MODE_PRIVATE)
 
+    /** Cuentas favoritas (JSON, ver [FavoritesCodec]). */
+    var favorites: String?
+        get() = sp.getString("favorites", null)
+        set(v) = sp.edit { putString("favorites", v) }
+
     /** Pausa mínima entre peticiones a Instagram (segundos). */
     var minDelaySec: Int
         get() = sp.getInt("min_delay", 3)
         set(v) = sp.edit { putInt("min_delay", v) }
+
+    /** "Botín reciente" agrupado por creador en vez de por orden de descarga. */
+    var lootGrouped: Boolean
+        get() = sp.getBoolean("loot_grouped", false)
+        set(v) = sp.edit { putBoolean("loot_grouped", v) }
+
+    /** Cuántas descargas recuerda "Botín reciente" (0 = ninguna). */
+    var historyLimit: Int
+        get() = sp.getInt("history_limit", 50)
+        set(v) = sp.edit { putInt("history_limit", v) }
+
+    /** Al compartir desde Instagram, descargar todo sin preguntar. */
+    var quickShare: Boolean
+        get() = sp.getBoolean("quick_share", false)
+        set(v) = sp.edit { putBoolean("quick_share", v) }
+
+    /** Vídeos en la mejor calidad (DASH, 1080p) en vez del MP4 directo. */
+    var maxQuality: Boolean
+        get() = sp.getBoolean("max_quality", true)
+        set(v) = sp.edit { putBoolean("max_quality", v) }
+
+    /** Guardar en DCIM/Valefor/<cuenta> en vez de todo junto. */
+    var perAccountFolder: Boolean
+        get() = sp.getBoolean("per_account_folder", false)
+        set(v) = sp.edit { putBoolean("per_account_folder", v) }
+
+    /** Pedir huella o PIN del móvil para abrir Valefor. */
+    var appLock: Boolean
+        get() = sp.getBoolean("app_lock", false)
+        set(v) = sp.edit { putBoolean("app_lock", v) }
+
+    var updateCheck: Boolean
+        get() = sp.getBoolean("update_check", true)
+        set(v) = sp.edit { putBoolean("update_check", v) }
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("last_update_check", 0L)
+        set(v) = sp.edit { putLong("last_update_check", v) }
+
+    /** Versión nueva cuyo aviso se cerró: no se vuelve a mostrar. */
+    var dismissedVersion: String?
+        get() = sp.getString("dismissed_version", null)
+        set(v) = sp.edit { putString("dismissed_version", v) }
+
+    /** Ya se pidió el permiso de notificaciones (Android 13+): no se insiste. */
+    var notificationsAsked: Boolean
+        get() = sp.getBoolean("notif_asked", false)
+        set(v) = sp.edit { putBoolean("notif_asked", v) }
 
     var clipboardDetect: Boolean
         get() = sp.getBoolean("clip_detect", true)

@@ -1,5 +1,10 @@
 # Valefor
 
+## Regla de idioma (obligatoria)
+
+**Responde SIEMPRE en español**: todos los mensajes al usuario, resúmenes, preguntas, avisos y descripciones de
+comandos, sin excepción y sin mezclar inglés. Solo el código, los nombres técnicos y los identificadores van en inglés.
+
 App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram con la sesión del propio usuario.
 Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
 
@@ -25,9 +30,22 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 - `data/ProfileParser.kt`: @usuario/foto propios sacados del HTML de `/accounts/edit/` (web_form_data ya no trae el @usuario).
 - `data/Throttle.kt`: pausa mínima + azar entre peticiones a Instagram (ajustable en la app).
 - `data/MediaDownloader.kt`: MediaStore, todo en `DCIM/Valefor` (la galería de Xiaomi esconde Pictures/Movies), sin permisos.
+  Vídeo en máxima calidad: `Dash.kt` elige del `video_dash_manifest` y se une imagen+audio con `MediaMuxer`.
+  Fecha dentro del archivo (EXIF / `Mp4Dates.kt`), porque Android ignora `DATE_TAKEN` y lo recalcula del archivo.
+- `data/DownloadCenter.kt` + `DownloadService.kt`: cola de descargas de toda la app; sigue aunque salgas, con notificación.
+- `data/StoriesRepository.kt`: historias (bandeja + `media/info` por id). Destacadas: solo la vía clásica `reels_media`;
+  la web las da por consultas internas protegidas y **no se intenta saltar esa protección**.
+- `data/FeedRepository.kt`: perfil (las 12 publicaciones incrustadas en el HTML de `instagram.com/<usuario>/`; las rutas
+  `feed/user`, `topsearch` y `web_profile_info` dan 404 desde 2026) y guardados (`/api/v1/feed/saved/posts/`).
+- `data/Favorites.kt`: cuentas con estrella y aviso de publicaciones nuevas (se guardan en `Prefs`).
+- `data/Updates.kt`: avisa de versiones nuevas leyendo las Releases públicas de GitHub (`badboyhot001/Valefor`).
 - `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantallas Home, Login (WebView) y Ajustes.
 
 ## Hoja de ruta
 
 1. ✅ Fase 1: login, posts, reels y carruseles (compartir / pegar / portapapeles).
-2. Fase 2: historias de las cuentas seguidas.
+2. ✅ Fase 2: historias de las cuentas seguidas, varias cuentas.
+3. Fase 3 (0.4.0): modo rápido al compartir, descargas en segundo plano, vídeo 1080p, historias de varias cuentas
+   de golpe, carpeta por cuenta, copiar texto, fecha en la galería, bloqueo con huella, aviso de sesión caducada,
+   aviso de versiones nuevas, botín por creador. Probado en el móvil salvo modo rápido, 1080p y huella.
+4. Fase 4 (inspirada en Rposty, sin probar aún): perfil de una cuenta, tus guardados y favoritos con novedades.

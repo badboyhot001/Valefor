@@ -27,6 +27,16 @@ object VfIcons {
             }
         }.build()
 
+    private fun filled(name: String, d: String): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            addPath(pathData = addPathNodes(d), fill = SolidColor(Color.White))
+        }.build()
+
+    val Bookmark by lazy { icon("bookmark", "M7 3.5h10v17l-5-3.8-5 3.8z") }
+    val User by lazy { icon("user", "M12 12.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4.5 20.5c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5") }
+    val Star by lazy { icon("star", "M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z") }
+    val StarFilled by lazy { filled("star-filled", "M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z") }
+
     val Download by lazy { icon("download", "M12 3.5v11.5", "M7 10l5 5 5-5", "M5 20h14") }
     val Paste by lazy { icon("paste", "M9 3.5h6v3H9z", "M9 5H6.5v15.5h11V5H15", "M9.5 11h5", "M9.5 15h5") }
     val Link by lazy {
@@ -45,13 +55,12 @@ object VfIcons {
     val Plus by lazy { icon("plus", "M12 5v14", "M5 12h14") }
     val Stack by lazy { icon("stack", "M8.5 8.5h11v11h-11z", "M4.5 15.5v-11h11") }
 
-    /** "Rueda ritual" para ajustes. */
+    /** Engranaje de ajustes (8 dientes), con el mismo trazo que el resto. */
     val Gear by lazy {
         icon(
             "gear",
+            "M18.95,10.14 L21.42,10.17 L21.42,13.83 L18.95,13.86 L18.24,15.60 L19.96,17.37 L17.37,19.96 L15.60,18.24 L13.86,18.95 L13.83,21.42 L10.17,21.42 L10.14,18.95 L8.40,18.24 L6.63,19.96 L4.04,17.37 L5.76,15.60 L5.05,13.86 L2.58,13.83 L2.58,10.17 L5.05,10.14 L5.76,8.40 L4.04,6.63 L6.63,4.04 L8.40,5.76 L10.14,5.05 L10.17,2.58 L13.83,2.58 L13.86,5.05 L15.60,5.76 L17.37,4.04 L19.96,6.63 L18.24,8.40Z",
             "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
-            "M5.5 12a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0",
-            "M12 2.5v3", "M12 18.5v3", "M2.5 12h3", "M18.5 12h3",
         )
     }
 

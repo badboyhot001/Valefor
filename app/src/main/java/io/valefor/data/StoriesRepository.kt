@@ -56,12 +56,20 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
     private suspend fun mediaItem(id: String): JSONObject? =
         ig.getJsonQuick("$BASE/api/v1/media/$id/info/")?.optJSONArray("items")?.optJSONObject(0)
 
+    /**
+     * Una destacada por su enlace, con la vía clásica (reels_media). Instagram ya solo da las destacadas a su
+     * propia web mediante consultas internas protegidas, así que si esta vía falla no hay alternativa.
+     */
     suspend fun highlight(id: String): IgPost {
         requireLogin()
         val reelId = "highlight:$id"
-        val json = ig.getJson("$BASE/api/v1/feed/reels_media/?reel_ids=${URLEncoder.encode(reelId, "UTF-8")}")
-        val reel = MediaParsers.reelFrom(json, reelId) ?: throw IgException.NotFound()
-        return MediaParsers.storyReel(reel, PostKind.Highlight, SOURCE)
+        return ig.getJsonOrNull("$BASE/api/v1/feed/reels_media/?reel_ids=${URLEncoder.encode(reelId, "UTF-8")}")
+            ?.let { MediaParsers.reelFrom(it, reelId) }
+            ?.let { MediaParsers.storyReel(it, PostKind.Highlight, SOURCE) }
+            ?.takeIf { it.items.isNotEmpty() }
+            ?: throw IgException.Unsupported(
+                "Instagram ya no deja abrir destacadas fuera de su app. Puedes descargar las historias activas de esa cuenta desde la bandeja.",
+            )
     }
 
     private companion object {

@@ -6,16 +6,19 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.valefor.AppContainer
+import io.valefor.BuildConfig
 import io.valefor.ValeforApp
-import io.valefor.data.HistoryEntry
+import io.valefor.data.DownloadCenter
 import io.valefor.data.IgException
 import io.valefor.data.IgLinks
 import io.valefor.data.IgPost
+import io.valefor.data.ItemState
 import io.valefor.data.PostKind
+import io.valefor.data.Release
 import io.valefor.data.StoryReel
+import io.valefor.data.UpdateChecker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -23,11 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.random.Random
-
-enum class DlStatus { Queued, Downloading, Done, Failed }
-
-data class ItemState(val status: DlStatus, val progress: Float = 0f, val error: String? = null)
 
 data class HomeUiState(
     val input: String = "",
@@ -35,7 +33,9 @@ data class HomeUiState(
     val error: String? = null,
     val post: IgPost? = null,
     val selected: Set<Int> = emptySet(),
+    /** Estado de descarga de cada archivo del resultado, por índice. */
     val itemStates: Map<Int, ItemState> = emptyMap(),
+    /** Algún archivo del resultado está en cola o bajando. */
     val downloading: Boolean = false,
     val clipboardSuggestion: String? = null,
     val tray: List<StoryReel> = emptyList(),
@@ -46,6 +46,14 @@ data class HomeUiState(
     val openingReel: String? = null,
     /** Avance mientras se invoca, p. ej. "Historia 3 de 9…". */
     val loadingText: String? = null,
+    /** Cuentas de la bandeja marcadas para bajar todas sus historias de golpe. */
+    val bulkSelected: Set<String> = emptySet(),
+    /** Avance de la descarga de historias en lote; null si no hay ninguna en marcha. */
+    val bulkText: String? = null,
+    /** Versión nueva disponible en GitHub. */
+    val update: Release? = null,
+    /** Avance de la revisión de novedades de tus favoritos; null si no hay ninguna en marcha. */
+    val favCheckText: String? = null,
 )
 
 class HomeViewModel(private val c: AppContainer) : ViewModel() {
@@ -60,6 +68,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     val accounts = c.session.accounts
     val activeAccount = c.session.activeId
     val history = c.history.entries
+    val favorites = c.favorites.list
+
+    /** Perfiles que hay que abrir (lo escucha la navegación). */
+    private val _profileRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val profileRequests: SharedFlow<String> = _profileRequests
     val prefs get() = c.prefs
     val userAgent get() = c.session.userAgent
 
@@ -69,6 +82,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var profileAttemptAt = 0L
     private var trayJob: Job? = null
     private var accountJob: Job? = null
+    private var bulkJob: Job? = null
+    private var favJob: Job? = null
 
     init {
         // Una sola vez: lo descargado con la 0.2.0 pasa a DCIM/Valefor, donde la galería sí lo enseña.
@@ -79,6 +94,10 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 if (moved > 0) _messages.tryEmit("${files(moved)} movidos a la galería › Valefor")
             }
         }
+        // La cola de descargas vive fuera de esta pantalla: aquí solo se refleja.
+        viewModelScope.launch { c.downloadCenter.states.collect { refreshItemStates() } }
+        viewModelScope.launch { c.downloadCenter.messages.collect { _messages.tryEmit(it) } }
+        checkUpdates()
     }
 
     fun isLoggedInNow() = c.session.isLoggedIn()
@@ -96,7 +115,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun onInput(text: String) = _state.update { it.copy(input = text, error = null) }
 
-    /** Texto compartido desde Instagram ("Compartir" -> Valefor). */
+    /** Texto compartido desde Instagram ("Compartir" -> Valefor). Con el modo rápido, se descarga todo sin preguntar. */
     fun onShared(text: String) {
         val url = IgLinks.findUrl(text)
         if (url == null) {
@@ -104,7 +123,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             return
         }
         _state.update { it.copy(input = url, clipboardSuggestion = null) }
-        summon(url)
+        summon(url, autoDownload = c.prefs.quickShare)
     }
 
     fun pasteAndSummon(text: String) {
@@ -131,7 +150,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     fun dismissSuggestion() = _state.update { it.copy(clipboardSuggestion = null) }
 
     /** Acepta enlaces de post/reel/carrusel, historias, destacadas, /share/ y @usuario. */
-    fun summon(raw: String = _state.value.input) {
+    fun summon(raw: String = _state.value.input, autoDownload: Boolean = false) {
         val input = IgLinks.findUrl(raw) ?: raw.trim()
         if (input.isBlank()) return
         fetch {
@@ -146,9 +165,9 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 is IgLinks.Link.Story -> {
                     lastSummoned = input
                     val reel = trayNow().firstOrNull { it.username.equals(link.username, ignoreCase = true) }
-                    val post = when {
-                        reel != null -> c.stories.reelStories(reel, ::progress)
-                        link.storyPk != null -> c.stories.singleStory(link.storyPk, link.username)
+                    when {
+                        reel != null -> showStories(c.stories.reelStories(reel, ::progress), link.storyPk)
+                        link.storyPk != null -> showStories(c.stories.singleStory(link.storyPk, link.username), link.storyPk)
                         else -> {
                             fail(
                                 "@${link.username} no aparece en tu bandeja de historias: no tiene historias activas o no la sigues. " +
@@ -157,15 +176,98 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                             return@fetch
                         }
                     }
-                    showStories(post, link.storyPk)
                 }
                 is IgLinks.Link.Highlight -> {
                     lastSummoned = input
                     showStories(c.stories.highlight(link.id), null)
                 }
-                else -> fail("No reconozco eso. Pega un enlace de post, reel, carrusel o historia, o escribe @usuario.")
+                is IgLinks.Link.Profile -> {
+                    lastSummoned = input
+                    _profileRequests.tryEmit(link.username)
+                    return@fetch
+                }
+                else -> {
+                    fail("No reconozco eso. Pega un enlace de post, reel, carrusel, historia o perfil, o escribe @usuario.")
+                    return@fetch
+                }
+            }
+            if (autoDownload) downloadSelected()
+        }
+    }
+
+    /** Abre el perfil de una cuenta (12 últimas publicaciones). */
+    fun requestProfile(username: String) {
+        _profileRequests.tryEmit(username.removePrefix("@"))
+    }
+
+    /** Una publicación abierta desde un perfil o tus guardados, para elegir sus archivos sueltos. */
+    fun showPost(post: IgPost) {
+        summonJob?.cancel()
+        _state.update { it.copy(error = null, loading = false) }
+        show(post, post.items.indices.toSet())
+    }
+
+    /** La cuenta tiene historias activas en tu bandeja. */
+    fun hasStories(username: String): Boolean = _state.value.tray.any { it.username.equals(username, ignoreCase = true) }
+
+    /** Historias de una cuenta de la bandeja, buscada por su @usuario. */
+    fun openStoriesOf(username: String) {
+        val reel = _state.value.tray.firstOrNull { it.username.equals(username, ignoreCase = true) }
+        if (reel == null) {
+            _messages.tryEmit("@$username no tiene historias activas ahora.")
+            return
+        }
+        openReel(reel)
+    }
+
+    // ---- Favoritos ----
+
+    /**
+     * Mira si tus favoritos publicaron algo desde la última vez que abriste su perfil. Una petición por
+     * cuenta, con las pausas de siempre; se para si Instagram frena.
+     */
+    fun checkFavorites() {
+        val favs = c.favorites.list.value
+        if (favs.isEmpty() || favJob?.isActive == true) return
+        favJob = viewModelScope.launch {
+            var withNews = 0
+            try {
+                favs.forEachIndexed { i, f ->
+                    _state.update { it.copy(favCheckText = "Revisando ${i + 1} de ${favs.size} · @${f.username}") }
+                    try {
+                        val page = c.feeds.profile(f.username)
+                        val newest = page.posts.maxOfOrNull { it.takenAt } ?: 0
+                        page.user?.let { c.favorites.known(it, newest) }
+                        if (c.favorites.get(f.username)?.hasNew == true) withNews++
+                    } catch (e: IgException.RateLimited) {
+                        throw e
+                    } catch (e: IgException.SessionExpired) {
+                        throw e
+                    } catch (e: IgException) {
+                        _messages.tryEmit("@${f.username}: ${e.message}")
+                    }
+                }
+                _messages.tryEmit(
+                    when (withNews) {
+                        0 -> "Tus favoritos no han publicado nada nuevo."
+                        1 -> "1 favorito tiene publicaciones nuevas."
+                        else -> "$withNews favoritos tienen publicaciones nuevas."
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IgException) {
+                onIgError(e)
+                _messages.tryEmit(e.message ?: "Se cortó la revisión")
+            } finally {
+                _state.update { it.copy(favCheckText = null) }
             }
         }
+    }
+
+    fun removeFavorite(username: String) {
+        c.favorites.remove(username)
+        _messages.tryEmit("@$username ya no está en favoritos")
     }
 
     /** Abre las historias de una cuenta de la bandeja. */
@@ -188,7 +290,6 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     private fun fetch(block: suspend () -> Unit) {
-        if (_state.value.downloading) return
         summonJob?.cancel()
         summonJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
@@ -197,6 +298,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IgException) {
+                onIgError(e)
                 fail(e.message)
             } catch (e: Exception) {
                 fail("Algo falló: ${e.message ?: e.javaClass.simpleName}")
@@ -206,8 +308,14 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    private fun show(post: IgPost, selected: Set<Int>) = _state.update {
-        it.copy(loading = false, post = post, selected = selected, itemStates = emptyMap())
+    /** Si Instagram rechaza la sesión, la cuenta queda marcada para pedir que se vuelva a entrar. */
+    private fun onIgError(e: IgException) {
+        if (e is IgException.SessionExpired) c.session.markExpired()
+    }
+
+    private fun show(post: IgPost, selected: Set<Int>) {
+        _state.update { it.copy(loading = false, post = post, selected = selected) }
+        refreshItemStates()
     }
 
     /** Si el enlace apuntaba a una historia concreta, se preselecciona solo esa. */
@@ -231,7 +339,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Bandeja de historias. Se recarga como mucho cada 5 minutos salvo que se pida. */
     fun loadTray(force: Boolean = false) {
         if (!c.session.isLoggedIn()) {
-            _state.update { it.copy(tray = emptyList(), trayError = null, trayLoadedAt = 0) }
+            _state.update { it.copy(tray = emptyList(), trayError = null, trayLoadedAt = 0, bulkSelected = emptySet()) }
             return
         }
         val s = _state.value
@@ -243,10 +351,12 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             _state.update { it.copy(trayLoading = true, trayError = null) }
             try {
                 val tray = c.stories.tray()
-                _state.update { it.copy(tray = tray, trayLoadedAt = System.currentTimeMillis()) }
+                val ids = tray.map { it.userId }.toSet()
+                _state.update { it.copy(tray = tray, trayLoadedAt = System.currentTimeMillis(), bulkSelected = it.bulkSelected intersect ids) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e is IgException) onIgError(e)
                 _state.update { it.copy(trayError = e.message ?: "No se pudo cargar la bandeja") }
             } finally {
                 _state.update { it.copy(trayLoading = false) }
@@ -254,8 +364,65 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    // ---- Historias de varias cuentas de golpe ----
+
+    /** Pulsación larga en un círculo: entra o sale de la selección. */
+    fun toggleBulk(reel: StoryReel) = _state.update {
+        if (it.bulkText != null) it
+        else it.copy(bulkSelected = if (reel.userId in it.bulkSelected) it.bulkSelected - reel.userId else it.bulkSelected + reel.userId)
+    }
+
+    fun clearBulk() = _state.update { if (it.bulkText != null) it else it.copy(bulkSelected = emptySet()) }
+
+    /** Pide las historias de cada cuenta marcada (con las pausas de siempre) y las pone todas en la cola. */
+    fun downloadBulk() {
+        val s = _state.value
+        val reels = s.tray.filter { it.userId in s.bulkSelected }
+        if (reels.isEmpty() || bulkJob?.isActive == true) return
+        bulkJob = viewModelScope.launch {
+            var queued = 0
+            var accounts = 0
+            try {
+                reels.forEachIndexed { i, reel ->
+                    val head = "Cuenta ${i + 1} de ${reels.size} · @${reel.username}"
+                    _state.update { it.copy(bulkText = head) }
+                    try {
+                        val post = c.stories.reelStories(reel) { d, t ->
+                            if (t > 1 && d < t) _state.update { it.copy(bulkText = "$head · historia ${d + 1} de $t") }
+                        }
+                        if (post.items.isNotEmpty()) {
+                            queued += c.downloadCenter.enqueue(post, post.items.indices)
+                            accounts++
+                        }
+                    } catch (e: IgException.RateLimited) {
+                        throw e
+                    } catch (e: IgException.SessionExpired) {
+                        throw e
+                    } catch (e: IgException) {
+                        _messages.tryEmit("@${reel.username}: ${e.message}")
+                    }
+                }
+                _messages.tryEmit(
+                    if (queued == 0) "No había historias nuevas que bajar."
+                    else "${files(queued)} de $accounts ${if (accounts == 1) "cuenta" else "cuentas"} en camino al botín",
+                )
+                _state.update { it.copy(bulkSelected = emptySet()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IgException) {
+                onIgError(e)
+                _messages.tryEmit(e.message ?: "Se cortó la descarga en lote")
+            } finally {
+                _state.update { it.copy(bulkText = null) }
+            }
+        }
+    }
+
+    // ---- Selección y descarga del resultado ----
+
     fun toggle(index: Int) = _state.update {
-        if (it.downloading) it else it.copy(selected = if (index in it.selected) it.selected - index else it.selected + index)
+        val st = it.itemStates[index]
+        if (st?.active == true) it else it.copy(selected = if (index in it.selected) it.selected - index else it.selected + index)
     }
 
     fun selectAll(all: Boolean) = _state.update { st ->
@@ -263,60 +430,25 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         st.copy(selected = if (all) post.items.indices.toSet() else emptySet())
     }
 
-    fun clearPost() = _state.update {
-        if (it.downloading) it else it.copy(post = null, selected = emptySet(), itemStates = emptyMap())
-    }
+    fun clearPost() = _state.update { it.copy(post = null, selected = emptySet(), itemStates = emptyMap(), downloading = false) }
 
+    /** Pone lo elegido en la cola de descargas. Sigue aunque salgas de la app. */
     fun downloadSelected() {
         val s = _state.value
         val post = s.post ?: return
-        if (s.downloading || s.selected.isEmpty()) return
-        val indices = s.selected.sorted()
-        viewModelScope.launch {
-            _state.update { st ->
-                st.copy(downloading = true, itemStates = st.itemStates + indices.associateWith { ItemState(DlStatus.Queued) })
-            }
-            var ok = 0
-            var failed = 0
-            indices.forEachIndexed { n, i ->
-                val item = post.items[i]
-                setItem(i, ItemState(DlStatus.Downloading))
-                try {
-                    val saved = c.downloads.save(post, item) { p -> setItem(i, ItemState(DlStatus.Downloading, p)) }
-                    setItem(i, ItemState(DlStatus.Done, 1f))
-                    c.history.add(
-                        HistoryEntry(
-                            uri = saved.uri.toString(),
-                            name = saved.name,
-                            mime = saved.mime,
-                            owner = post.owner,
-                            shortcode = item.fileKey ?: post.shortcode,
-                            isVideo = item.isVideo,
-                            time = System.currentTimeMillis(),
-                        ),
-                    )
-                    ok++
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    setItem(i, ItemState(DlStatus.Failed, error = e.message))
-                    failed++
-                }
-                // Pausa corta entre archivos: sin ráfagas.
-                if (n < indices.lastIndex) delay(Random.nextLong(350, 900))
-            }
-            _state.update { it.copy(downloading = false) }
-            _messages.tryEmit(
-                when {
-                    failed == 0 -> "${files(ok)} al botín · Galería › Valefor"
-                    ok == 0 -> "No se pudo descargar nada. Prueba otra vez en un rato."
-                    else -> "$ok guardados, $failed fallaron"
-                },
-            )
-        }
+        if (s.selected.isEmpty()) return
+        val n = c.downloadCenter.enqueue(post, s.selected)
+        if (n == 0) _messages.tryEmit("Eso ya está en camino.")
     }
 
-    private fun setItem(i: Int, st: ItemState) = _state.update { it.copy(itemStates = it.itemStates + (i to st)) }
+    private fun refreshItemStates() {
+        val all = c.downloadCenter.states.value
+        _state.update { st ->
+            val post = st.post ?: return@update st.copy(itemStates = emptyMap(), downloading = false)
+            val mine = post.items.indices.mapNotNull { i -> all[c.downloadCenter.key(post, i)]?.let { i to it } }.toMap()
+            st.copy(itemStates = mine, downloading = mine.values.any { it.active })
+        }
+    }
 
     fun onLoggedIn() {
         c.session.finishAdding()
@@ -387,13 +519,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     private fun runAccountChange(block: suspend () -> Unit) {
-        if (_state.value.downloading) {
-            _messages.tryEmit("Espera a que termine la descarga.")
-            return
-        }
         if (accountJob?.isActive == true) return
         summonJob?.cancel()
         trayJob?.cancel()
+        bulkJob?.cancel()
+        favJob?.cancel()
         resetForAccount()
         accountJob = viewModelScope.launch {
             try {
@@ -406,15 +536,16 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    /** Lo que se ve depende de la cuenta: bandeja y resultado se vacían al cambiar. */
+    /** Lo que se ve depende de la cuenta: bandeja y resultado se vacían al cambiar. Las descargas siguen. */
     private fun resetForAccount() {
         trayAttemptAt = 0
         profileAttemptAt = 0
         _state.update {
             it.copy(
                 tray = emptyList(), trayLoadedAt = 0, trayError = null, trayLoading = false,
-                post = null, selected = emptySet(), itemStates = emptyMap(),
+                post = null, selected = emptySet(), itemStates = emptyMap(), downloading = false,
                 loading = false, error = null, openingReel = null, loadingText = null,
+                bulkSelected = emptySet(), bulkText = null, favCheckText = null,
             )
         }
     }
@@ -427,12 +558,49 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    // ---- Actualizaciones ----
+
+    /** Mira en GitHub si hay versión nueva, como mucho una vez al día salvo que se pida. */
+    fun checkUpdates(force: Boolean = false) {
+        if (!force && !c.prefs.updateCheck) return
+        val now = System.currentTimeMillis()
+        if (!force && now - c.prefs.lastUpdateCheck < UPDATE_TTL_MS) return
+        viewModelScope.launch {
+            val latest = c.updates.latest()
+            c.prefs.lastUpdateCheck = now
+            val newer = latest?.takeIf { UpdateChecker.isNewer(it.version, BuildConfig.VERSION_NAME) }
+            val visible = newer?.takeIf { force || it.version != c.prefs.dismissedVersion }
+            _state.update { it.copy(update = visible) }
+            if (force) {
+                _messages.tryEmit(
+                    when {
+                        latest == null -> "No pude consultar GitHub, o aún no hay versiones publicadas."
+                        newer == null -> "Tienes la última versión (${BuildConfig.VERSION_NAME.substringBefore('-')})."
+                        else -> "Hay una versión nueva: ${newer.version}"
+                    },
+                )
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        _state.value.update?.let { c.prefs.dismissedVersion = it.version }
+        _state.update { it.copy(update = null) }
+    }
+
+    // ---- Ajustes ----
+
     fun setDelay(seconds: Int) {
         c.prefs.minDelaySec = seconds
     }
 
     fun setClipboardDetect(on: Boolean) {
         c.prefs.clipboardDetect = on
+    }
+
+    fun setHistoryLimit(n: Int) {
+        c.prefs.historyLimit = n
+        c.history.trim()
     }
 
     fun clearHistory() {
@@ -443,8 +611,9 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     companion object {
         private const val TRAY_TTL_MS = 5 * 60_000L
         private const val PROFILE_RETRY_MS = 10 * 60_000L
+        private const val UPDATE_TTL_MS = 24 * 3600_000L
 
-        fun files(n: Int) = if (n == 1) "1 archivo" else "$n archivos"
+        fun files(n: Int) = DownloadCenter.files(n)
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {

@@ -31,6 +31,50 @@ object ProfileParser {
         return null
     }
 
+    private const val TIMELINE = "\"xdt_api__v1__feed__user_timeline_graphql_connection\":"
+
+    /**
+     * Las publicaciones que trae incrustadas la página de un perfil (instagram.com/<usuario>/): las 12 más
+     * recientes, en el mismo formato que la API (code, carousel_media, video_versions...). Null si no hay.
+     */
+    fun timeline(html: String): JSONObject? {
+        val at = html.indexOf(TIMELINE)
+        if (at < 0) return null
+        val start = html.indexOf('{', at + TIMELINE.length)
+        if (start < 0) return null
+        val end = matchingBrace(html, start) ?: return null
+        return runCatching { JSONObject(html.substring(start, end + 1)) }.getOrNull()
+    }
+
+    /** Datos de la cuenta [username] en la página de su perfil (aunque no tenga publicaciones visibles). */
+    fun user(html: String, username: String): IgUser? {
+        val needle = "\"username\":\"$username\""
+        var at = html.indexOf(needle)
+        if (at < 0) {
+            // El enlace pudo venir con otras mayúsculas: Instagram las ignora.
+            val m = Regex("\"username\":\"(${Regex.escape(username)})\"", RegexOption.IGNORE_CASE).find(html) ?: return null
+            return user(html, m.groupValues[1])
+        }
+        var tries = 0
+        while (at >= 0 && tries < MAX_TRIES) {
+            tries++
+            enclosingObject(html, at)?.let { o ->
+                val pic = o.optJSONObject("hd_profile_pic_url_info")?.str("url") ?: o.str("profile_pic_url_hd") ?: o.str("profile_pic_url")
+                if (o.str("username") == username && (pic != null || o.has("full_name"))) {
+                    return IgUser(
+                        pk = o.str("pk") ?: o.str("pk_id") ?: o.str("id"),
+                        username = username,
+                        fullName = o.str("full_name"),
+                        picUrl = pic,
+                        isPrivate = o.optBoolean("is_private"),
+                    )
+                }
+            }
+            at = html.indexOf(needle, at + needle.length)
+        }
+        return null
+    }
+
     /**
      * El objeto JSON más cercano que contiene la posición [at]. Prueba cada '{' hacia atrás y se queda con
      * el primero que se cierra después de [at] y parsea: así un '{' dentro de un texto (la biografía) no lo rompe.

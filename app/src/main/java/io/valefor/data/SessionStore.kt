@@ -64,7 +64,9 @@ class SessionStore(private val prefs: Prefs, val userAgent: String) {
         val list = _accounts.value
         val existing = list.firstOrNull { it.id == uid }
         val account = if (existing != null) {
-            existing.copy(cookies = cookies)
+            // Si cambió la cookie de sesión es que se volvió a entrar: deja de estar caducada.
+            val renewed = parseCookies(cookies).firstOrNull { it.first == "sessionid" }?.second != existing.sessionCookie
+            existing.copy(cookies = cookies, expired = existing.expired && !renewed)
         } else {
             // Primera vez (o venimos de la 0.2.0, que guardaba un solo perfil suelto).
             val legacy = prefs.profile
@@ -86,6 +88,14 @@ class SessionStore(private val prefs: Prefs, val userAgent: String) {
             },
         )
         _profile.value = _accounts.value.firstOrNull { it.id == uid }?.profile
+    }
+
+    /** Instagram rechazó la sesión activa: se marca para pedir que se vuelva a entrar. */
+    fun markExpired() = synchronized(lock) {
+        val uid = _activeId.value ?: return@synchronized
+        if (_accounts.value.any { it.id == uid && !it.expired }) {
+            save(_accounts.value.map { if (it.id == uid) it.copy(expired = true) else it })
+        }
     }
 
     /** Pasa a otra cuenta guardada. False si su sesión ya no vale (hay que volver a entrar con ella). */
