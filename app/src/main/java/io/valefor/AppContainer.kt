@@ -4,6 +4,9 @@ import android.content.Context
 import android.webkit.WebSettings
 import io.valefor.data.DownloadCenter
 import io.valefor.data.ExtractorChain
+import io.valefor.data.FacebookClient
+import io.valefor.data.FacebookPageBridge
+import io.valefor.data.FacebookSessionStore
 import io.valefor.data.FavoritesStore
 import io.valefor.data.FeedRepository
 import io.valefor.data.SaveOptions
@@ -49,6 +52,9 @@ class AppContainer(context: Context) {
     val history = HistoryStore(context) { prefs.historyLimit }
     val updates = UpdateChecker(http, GITHUB_REPO)
     val whatsapp = WhatsAppStatuses(context, prefs)
+    val facebook = FacebookSessionStore(prefs)
+    private val fbBridge = FacebookPageBridge(context.applicationContext, session.userAgent)
+    val facebookClient = FacebookClient(fbBridge, throttle, facebook)
 
     /** Valefor está a la vista (lo marca MainActivity). Si no, el final de una descarga se avisa por notificación. */
     @Volatile
@@ -76,7 +82,15 @@ class AppContainer(context: Context) {
     suspend fun removeAccount(id: String) = session.remove(id).also { resetBridge() }
     suspend fun logout() = session.logout().also { resetBridge() }
 
+    // Facebook: en pruebas. Cambia solo su propio navegador oculto; el de Instagram no se toca
+    // (viven en navegadores distintos, aunque comparten las cookies del sistema).
+    suspend fun switchFbAccount(id: String): Boolean = facebook.switchTo(id).also { resetFbBridge() }
+    suspend fun startAddingFbAccount() = facebook.startAdding().also { resetFbBridge() }
+    suspend fun cancelAddingFbAccount() = facebook.cancelAdding().also { resetFbBridge() }
+    suspend fun removeFbAccount(id: String) = facebook.remove(id).also { resetFbBridge() }
+
     private suspend fun resetBridge() = withContext(Dispatchers.Main) { bridge.reset() }
+    private suspend fun resetFbBridge() = withContext(Dispatchers.Main) { fbBridge.reset() }
 
     private companion object {
         const val GITHUB_REPO = "badboyhot001/Valefor"

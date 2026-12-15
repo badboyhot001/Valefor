@@ -56,6 +56,7 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
             val accountDir = "$DIR${safeFolder(post.owner)}/"
             val dir = if (opts.perAccountFolder) accountDir else DIR
             val resolver = context.contentResolver
+            val referer = if (post.source == "Facebook") "https://www.facebook.com/" else "${InstagramClient.BASE}/"
 
             // Ya descargado (en cualquiera de las dos carpetas): no se repite.
             (findExisting(collection, dir, name) ?: findExisting(collection, if (dir == DIR) accountDir else DIR, name))?.let {
@@ -74,11 +75,11 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
             try {
                 var done = false
                 val dash = item.dash
-                if (item.isVideo && opts.maxQuality && dash != null) {
+                if (item.isVideo && dash != null && (opts.maxQuality || item.requiresDash)) {
                     val pick = Dash.best(dash, minOf(item.width, item.height).takeIf { it > 0 } ?: 0)
                     if (pick != null) {
                         done = try {
-                            saveDash(pick, uri, onProgress)
+                            saveDash(pick, uri, referer, onProgress)
                             DiagLog.note("vídeo en ${minOf(pick.video.width, pick.video.height)}p (DASH)")
                             true
                         } catch (e: IOException) {
@@ -90,9 +91,13 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
                         }
                     }
                 }
+                if (!done && item.requiresDash) {
+                    DiagLog.note("Facebook: no se pudo unir el vídeo (dash=${dash != null}, done=$done)")
+                    throw IOException("No se pudo unir el vídeo con su audio")
+                }
                 if (!done) {
                     val out = resolver.openOutputStream(uri, "wt") ?: throw IOException("No se pudo escribir el archivo")
-                    out.use { fetch(item.url, it, onProgress) }
+                    out.use { fetch(item.url, referer, it, onProgress) }
                 }
                 stampDate(uri, item.isVideo, ext, System.currentTimeMillis())
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
@@ -105,15 +110,15 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
         }
 
     /** Baja imagen y audio del DASH a la caché y los une en el archivo de la galería. */
-    private suspend fun saveDash(pick: Dash.Pick, uri: Uri, onProgress: (Float) -> Unit) {
+    private suspend fun saveDash(pick: Dash.Pick, uri: Uri, referer: String, onProgress: (Float) -> Unit) {
         val tmp = File(context.cacheDir, "dash").apply { mkdirs() }
-        val v = File.createTempFile("v", ".mp4", tmp)
-        val a = pick.audio?.let { File.createTempFile("a", ".m4a", tmp) }
+        val v = File.createTempFile("vid", ".mp4", tmp)
+        val a = pick.audio?.let { File.createTempFile("aud", ".m4a", tmp) }
         try {
             val audioShare = if (a != null) 0.12f else 0f
-            FileOutputStream(v).use { fetch(pick.video.url, it) { p -> onProgress(p * (0.95f - audioShare)) } }
+            FileOutputStream(v).use { fetch(pick.video.url, referer, it) { p -> onProgress(p * (0.95f - audioShare)) } }
             if (a != null) {
-                FileOutputStream(a).use { fetch(pick.audio.url, it) { p -> onProgress(0.95f - audioShare + p * audioShare) } }
+                FileOutputStream(a).use { fetch(pick.audio.url, referer, it) { p -> onProgress(0.95f - audioShare + p * audioShare) } }
             }
             currentCoroutineContext().ensureActive()
             val pfd = context.contentResolver.openFileDescriptor(uri, "rwt") ?: throw IOException("No se pudo escribir el archivo")
@@ -167,8 +172,8 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
         }
     }
 
-    private suspend fun fetch(url: String, out: OutputStream, onProgress: (Float) -> Unit) {
-        val request = Request.Builder().url(url).header("Referer", "${InstagramClient.BASE}/").build()
+    private suspend fun fetch(url: String, referer: String, out: OutputStream, onProgress: (Float) -> Unit) {
+        val request = Request.Builder().url(url).header("Referer", referer).build()
         http.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("El servidor respondió ${resp.code}")
             val body = resp.body ?: throw IOException("Respuesta vacía")

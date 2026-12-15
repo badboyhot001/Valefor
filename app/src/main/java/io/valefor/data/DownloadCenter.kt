@@ -114,6 +114,7 @@ class DownloadCenter(
             throw e
         } catch (e: Exception) {
             set(k, ItemState(DlStatus.Failed, error = e.message))
+            _messages.tryEmit("@${t.post.owner}: ${e.message ?: "falló sin más detalle"}")
             synchronized(lock) { failed++ }
         }
         val left = synchronized(lock) { --pending }

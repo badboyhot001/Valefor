@@ -23,7 +23,7 @@ class Prefs(context: Context) {
 
     /** "Botín reciente" agrupado por creador en vez de por orden de descarga. */
     var lootGrouped: Boolean
-        get() = sp.getBoolean("loot_grouped", false)
+        get() = sp.getBoolean("loot_grouped", true)
         set(v) = sp.edit { putBoolean("loot_grouped", v) }
 
     /** Cuántas descargas recuerda "Botín reciente" (0 = ninguna). */
@@ -89,6 +89,15 @@ class Prefs(context: Context) {
     var activeAccount: String?
         get() = sp.getString("active_account", null)
         set(v) = sp.edit { putString("active_account", v) }
+
+    /** Cuentas de Facebook vinculadas, igual que [accountsSealed] pero para esa red. */
+    var fbAccountsSealed: String?
+        get() = sp.getString("fb_accounts", null)
+        set(v) = sp.edit { if (v == null) remove("fb_accounts") else putString("fb_accounts", v) }
+
+    var activeFbAccount: String?
+        get() = sp.getString("active_fb_account", null)
+        set(v) = sp.edit { putString("active_fb_account", v) }
 
     /** Las descargas antiguas (Pictures/ y Movies/) ya se movieron a DCIM/Valefor. */
     var galleryMigrated: Boolean

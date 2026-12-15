@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import io.valefor.BuildConfig
 import io.valefor.ui.components.AccountRow
 import io.valefor.data.Account
+import io.valefor.data.FbAccount
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
@@ -67,11 +68,15 @@ import io.valefor.ui.home.HomeViewModel
 import io.valefor.ui.theme.Vf
 
 @Composable
-fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
+fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, onFacebook: () -> Unit = {}) {
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<Account?>(null) }
+    val fbAccounts by vm.fbAccounts.collectAsStateWithLifecycle()
+    val activeFbId by vm.activeFbAccount.collectAsStateWithLifecycle()
+    val fbLoggedIn by vm.facebookLoggedIn.collectAsStateWithLifecycle()
+    var removingFb by remember { mutableStateOf<FbAccount?>(null) }
     var delay by remember { mutableFloatStateOf(vm.prefs.minDelaySec.toFloat()) }
     var clip by remember { mutableStateOf(vm.prefs.clipboardDetect) }
     var historyLimit by remember { mutableIntStateOf(vm.prefs.historyLimit) }
@@ -101,6 +106,26 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
                     }) { Text("Quitar", color = Vf.Danger) }
                 },
                 dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar", color = Vf.Text) } },
+            )
+        }
+        removingFb?.let { a ->
+            AlertDialog(
+                onDismissRequest = { removingFb = null },
+                containerColor = Vf.Lair,
+                title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
+                text = {
+                    Text(
+                        "Se borra su sesión de Facebook de este móvil. Para volver a usarla tendrás que entrar otra vez. Tus cuentas de Instagram no se tocan.",
+                        color = Vf.TextDim,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.removeFbAccount(a.id)
+                        removingFb = null
+                    }) { Text("Quitar", color = Vf.Danger) }
+                },
+                dismissButton = { TextButton(onClick = { removingFb = null }) { Text("Cancelar", color = Vf.Text) } },
             )
         }
         Column(
@@ -139,6 +164,34 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
                         color = Vf.TextMuted,
                     )
                 }
+            }
+
+            VfCard {
+                SectionTitle("Facebook (en pruebas)")
+                if (fbAccounts.isEmpty()) {
+                    Text("Sin cuenta de Facebook vinculada.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
+                    PrimaryButton("Entrar en Facebook", onClick = { vm.addFbAccount(onFacebook) }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    fbAccounts.forEach { a ->
+                        val active = fbLoggedIn && a.id == activeFbId
+                        FbAccountRow(
+                            a,
+                            active = active,
+                            onClick = if (active) null else ({ vm.switchFbAccount(a.id) }),
+                            trailing = {
+                                IconButton(onClick = { removingFb = a }) {
+                                    Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                                }
+                            },
+                        )
+                    }
+                    GhostButton("Añadir cuenta", onClick = { vm.addFbAccount(onFacebook) }, icon = VfIcons.Plus, modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    "Web oficial de Facebook; cada sesión se guarda cifrada y solo en este móvil. Mejor con cuentas secundarias.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextMuted,
+                )
             }
 
             VfCard {
@@ -381,5 +434,41 @@ private fun SettingSwitch(
                 uncheckedBorderColor = Vf.Border,
             ),
         )
+    }
+}
+
+/** Una cuenta de Facebook guardada, igual que [AccountRow] pero sin @usuario (la cookie no lo trae). */
+@Composable
+private fun FbAccountRow(
+    account: FbAccount,
+    active: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (active) Vf.Jade.copy(alpha = 0.07f) else Vf.Cave.copy(alpha = 0.5f))
+            .border(1.dp, if (active) Vf.Jade.copy(alpha = 0.35f) else Vf.Border, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(account.picUrl, 36.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(account.label, style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = when {
+                active -> "En uso"
+                !account.hasSession -> "Sesión caducada · vuelve a entrar"
+                else -> "Toca para usarla"
+            }
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = if (active) Vf.Jade else Vf.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (active) StatusDot(Vf.Success, Modifier.padding(horizontal = 8.dp))
+        trailing?.invoke()
     }
 }

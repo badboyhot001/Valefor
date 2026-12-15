@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -63,7 +64,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -184,9 +184,9 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
             if (history.isEmpty()) {
                 item(key = "loot-empty") { EmptyLoot(disabled = vm.prefs.historyLimit == 0) }
             } else if (!grouped) {
-                items(history, key = { it.uri }) { entry -> HistoryRow(entry) { openEntry(context, entry) } }
+                historyGrid("recent", history, inGroup = false, context)
             } else {
-                // Por creador: el más reciente primero; al tocarlo se despliegan sus archivos.
+                // Por creador: el más reciente primero; al tocarlo se despliega su cuadrícula.
                 history.groupBy { it.owner }.forEach { (owner, entries) ->
                     val open = owner in openCreators
                     item(key = "creator:$owner") {
@@ -194,11 +194,7 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
                             openCreators = if (open) openCreators - owner else openCreators + owner
                         }
                     }
-                    if (open) {
-                        items(entries, key = { "creator:$owner:${it.uri}" }) { entry ->
-                            HistoryRow(entry, Modifier.padding(start = 18.dp), inGroup = true) { openEntry(context, entry) }
-                        }
-                    }
+                    if (open) historyGrid("creator:$owner", entries, inGroup = true, context)
                 }
             }
         }
@@ -587,14 +583,14 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                 Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { vm.requestProfile(post.owner) },
+                    .then(if (post.source == "Facebook") Modifier else Modifier.clickable { vm.requestProfile(post.owner) }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
             Avatar(post.ownerPic, 38.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "@${post.owner}",
+                    if (post.source == "Facebook") post.owner else "@${post.owner}",
                     style = MaterialTheme.typography.titleSmall,
                     color = Vf.Text,
                     maxLines = 1,
@@ -822,47 +818,84 @@ private fun EmptyLoot(disabled: Boolean) {
 }
 
 @Composable
-private fun HistoryRow(e: HistoryEntry, modifier: Modifier = Modifier, inGroup: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Vf.Lair)
-            .border(1.dp, Vf.Border, shape)
-            .clickable(onClick = onClick)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Vf.Cave), contentAlignment = Alignment.Center) {
-            AsyncImage(model = Uri.parse(e.uri), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (e.isVideo) Icon(VfIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+/** "ahora" o "3 h", igual que en las historias. */
+private fun historyAge(time: Long): String = if (System.currentTimeMillis() - time < 60_000) {
+    "ahora"
+} else {
+    DateUtils.getRelativeTimeSpanString(
+        time,
+        System.currentTimeMillis(),
+        DateUtils.MINUTE_IN_MILLIS,
+        DateUtils.FORMAT_ABBREV_RELATIVE,
+    ).toString()
+}
+
+/** El botín en cuadrícula de 3 columnas, con una fila por item() para que la lista los reutilice al desplazarse. */
+private fun LazyListScope.historyGrid(keyPrefix: String, entries: List<HistoryEntry>, inGroup: Boolean, context: Context) {
+    entries.chunked(3).forEachIndexed { i, row ->
+        item(key = "$keyPrefix:row:$i") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { e ->
+                    HistoryThumb(
+                        e,
+                        topLabel = if (inGroup) entryKind(e) else ownerLabel(e.owner),
+                        modifier = Modifier.weight(1f),
+                    ) { openEntry(context, e) }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(if (inGroup) entryKind(e) else ownerLabel(e.owner), style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                e.name,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = Vf.TextDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    }
+}
+
+/** Una miniatura del botín: tipo (o creador) arriba, cuándo se bajó abajo. */
+@Composable
+private fun HistoryThumb(e: HistoryEntry, topLabel: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier
+            .aspectRatio(0.82f)
+            .clip(shape)
+            .background(Vf.Cave)
+            .border(1.dp, Vf.Border, shape)
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(model = Uri.parse(e.uri), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (e.isVideo) {
+            Icon(
+                VfIcons.Play,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(30.dp)
+                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+                    .padding(6.dp),
             )
         }
-        Spacer(Modifier.width(8.dp))
         Text(
-            if (System.currentTimeMillis() - e.time < 60_000) {
-                "ahora"
-            } else {
-                DateUtils.getRelativeTimeSpanString(
-                    e.time,
-                    System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS,
-                    DateUtils.FORMAT_ABBREV_RELATIVE,
-                ).toString()
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = Vf.TextMuted,
+            topLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+        Text(
+            historyAge(e.time),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
 }

@@ -9,6 +9,8 @@ import io.valefor.AppContainer
 import io.valefor.BuildConfig
 import io.valefor.ValeforApp
 import io.valefor.data.DownloadCenter
+import io.valefor.data.FbException
+import io.valefor.data.FbLinks
 import io.valefor.data.IgException
 import io.valefor.data.IgLinks
 import io.valefor.data.IgPost
@@ -70,6 +72,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     val history = c.history.entries
     val favorites = c.favorites.list
 
+    // Facebook, en pruebas: cuentas aparte, mismo patrón que las de Instagram.
+    val fbAccounts = c.facebook.accounts
+    val activeFbAccount = c.facebook.activeId
+    val facebookLoggedIn = c.facebook.loggedIn
+
     /** Perfiles que hay que abrir (lo escucha la navegación). */
     private val _profileRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val profileRequests: SharedFlow<String> = _profileRequests
@@ -84,6 +91,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var accountJob: Job? = null
     private var bulkJob: Job? = null
     private var favJob: Job? = null
+    private var fbAccountJob: Job? = null
 
     init {
         // Una sola vez: lo descargado con la 0.2.0 pasa a DCIM/Valefor, donde la galería sí lo enseña.
@@ -98,6 +106,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch { c.downloadCenter.states.collect { refreshItemStates() } }
         viewModelScope.launch { c.downloadCenter.messages.collect { _messages.tryEmit(it) } }
         checkUpdates()
+        fetchFbProfileIfMissing()
     }
 
     fun isLoggedInNow() = c.session.isLoggedIn()
@@ -115,11 +124,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun onInput(text: String) = _state.update { it.copy(input = text, error = null) }
 
-    /** Texto compartido desde Instagram ("Compartir" -> Valefor). Con el modo rápido, se descarga todo sin preguntar. */
+    /** Texto compartido desde Instagram o Facebook ("Compartir" -> Valefor). Con el modo rápido, se descarga sin preguntar. */
     fun onShared(text: String) {
-        val url = IgLinks.findUrl(text)
+        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text)
         if (url == null) {
-            _state.update { it.copy(error = "Lo compartido no contiene un enlace de Instagram.") }
+            _state.update { it.copy(error = "Lo compartido no contiene un enlace de Instagram ni de Facebook.") }
             return
         }
         _state.update { it.copy(input = url, clipboardSuggestion = null) }
@@ -127,14 +136,14 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun pasteAndSummon(text: String) {
-        val url = IgLinks.findUrl(text) ?: text.trim()
+        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: text.trim()
         _state.update { it.copy(input = url, error = null) }
         summon(url)
     }
 
     /** Enlace copiado detectado al volver a la app. Solo se propone una vez por enlace. */
     fun onClipboard(text: String) {
-        val url = IgLinks.findUrl(text) ?: return
+        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: return
         if (url == c.prefs.lastClipboard) return
         c.prefs.lastClipboard = url
         if (url == _state.value.input || url == lastSummoned) return
@@ -149,10 +158,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun dismissSuggestion() = _state.update { it.copy(clipboardSuggestion = null) }
 
-    /** Acepta enlaces de post/reel/carrusel, historias, destacadas, /share/ y @usuario. */
+    /** Acepta enlaces de post/reel/carrusel, historias, destacadas, /share/ y @usuario. También vídeos y fotos de Facebook. */
     fun summon(raw: String = _state.value.input, autoDownload: Boolean = false) {
-        val input = IgLinks.findUrl(raw) ?: raw.trim()
+        val input = IgLinks.findUrl(raw) ?: FbLinks.findUrl(raw) ?: raw.trim()
         if (input.isBlank()) return
+        if (FbLinks.matches(input)) {
+            fetch {
+                val post = c.facebookClient.fetch(input)
+                lastSummoned = input
+                show(post, post.items.indices.toSet())
+                if (autoDownload) downloadSelected()
+            }
+            return
+        }
         fetch {
             var link = IgLinks.parse(input)
             if (link is IgLinks.Link.Share) link = IgLinks.parse(c.ig.resolveShareUrl(link.url))
@@ -299,6 +317,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 throw e
             } catch (e: IgException) {
                 onIgError(e)
+                fail(e.message)
+            } catch (e: FbException) {
                 fail(e.message)
             } catch (e: Exception) {
                 fail("Algo falló: ${e.message ?: e.javaClass.simpleName}")
@@ -514,6 +534,74 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             runAccountChange {
                 c.logout()
                 _messages.tryEmit("Sesión cerrada. Las cookies se borraron de este móvil.")
+            }
+        }
+    }
+
+    // ---- Facebook, en pruebas: cuentas aparte, no tocan el estado de Instagram ----
+
+    fun isFacebookLoggedIn() = c.facebook.isLoggedIn()
+
+    /** Entró en Facebook dentro del navegador interno: guarda la cuenta. */
+    fun onFacebookLoggedIn() {
+        c.facebook.refresh()
+        val name = c.facebook.accounts.value.firstOrNull { it.id == c.facebook.activeId.value }?.label
+        _messages.tryEmit(if (name != null) "Cuenta de Facebook vinculada: $name" else "Cuenta de Facebook vinculada")
+        fetchFbProfileIfMissing()
+    }
+
+    fun switchFbAccount(id: String) {
+        if (id == c.facebook.activeId.value) return
+        runFbAccountChange {
+            val ok = c.switchFbAccount(id)
+            val name = c.facebook.accounts.value.firstOrNull { it.id == id }?.label ?: "la cuenta"
+            _messages.tryEmit(if (ok) "Ahora usas $name en Facebook" else "La sesión de $name caducó. Vuelve a entrar con ella.")
+            if (ok) fetchFbProfileIfMissing()
+        }
+    }
+
+    /** @usuario y foto de la cuenta activa, si todavía no se tienen: no bloquea nada si Facebook no responde. */
+    private fun fetchFbProfileIfMissing() {
+        val id = c.facebook.activeId.value ?: return
+        val account = c.facebook.accounts.value.firstOrNull { it.id == id } ?: return
+        if (account.name != null && account.picUrl != null) return
+        viewModelScope.launch {
+            val (name, pic) = runCatching { c.facebookClient.fetchOwnProfile() }.getOrDefault(null to null)
+            c.facebook.updateProfile(id, name, pic)
+        }
+    }
+
+    /** Guarda la cuenta de Facebook actual y deja el navegador libre para otra. [onReady] abre su login. */
+    fun addFbAccount(onReady: () -> Unit) {
+        runFbAccountChange {
+            c.startAddingFbAccount()
+            onReady()
+        }
+    }
+
+    /** Se salió del login de Facebook sin entrar: vuelve la cuenta que había. */
+    fun onFacebookLoginClosed() {
+        runFbAccountChange { c.cancelAddingFbAccount() }
+    }
+
+    /** Olvida una cuenta de Facebook en este móvil. No toca Instagram. */
+    fun removeFbAccount(id: String) {
+        runFbAccountChange {
+            val name = c.facebook.accounts.value.firstOrNull { it.id == id }?.label ?: "La cuenta"
+            c.removeFbAccount(id)
+            _messages.tryEmit("$name se quitó de este móvil.")
+        }
+    }
+
+    private fun runFbAccountChange(block: suspend () -> Unit) {
+        if (fbAccountJob?.isActive == true) return
+        fbAccountJob = viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit("No se pudo cambiar de cuenta de Facebook: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }

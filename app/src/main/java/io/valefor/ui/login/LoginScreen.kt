@@ -57,10 +57,18 @@ private const val LOGIN_URL = "${InstagramClient.BASE}/accounts/login/"
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun LoginScreen(userAgent: String, isLoggedIn: () -> Boolean, onLoggedIn: () -> Unit, onBack: () -> Unit) {
+fun LoginScreen(
+    userAgent: String,
+    isLoggedIn: () -> Boolean,
+    onLoggedIn: () -> Unit,
+    onBack: () -> Unit,
+    title: String = "Vincular cuenta",
+    site: String = "Instagram",
+    startUrl: String = LOGIN_URL,
+) {
     var progress by remember { mutableIntStateOf(0) }
     var done by remember { mutableStateOf(false) }
-    var currentUrl by remember { mutableStateOf(LOGIN_URL) }
+    var currentUrl by remember { mutableStateOf(startUrl) }
     var problem by remember { mutableStateOf<String?>(null) }
     var pageStarted by remember { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -90,7 +98,7 @@ fun LoginScreen(userAgent: String, isLoggedIn: () -> Boolean, onLoggedIn: () -> 
 
     Scaffold(
         containerColor = Vf.Obsidian,
-        topBar = { VfTopBar("Vincular cuenta", onBack) },
+        topBar = { VfTopBar(title, onBack) },
     ) { pad ->
         Column(
             Modifier
@@ -107,7 +115,7 @@ fun LoginScreen(userAgent: String, isLoggedIn: () -> Boolean, onLoggedIn: () -> 
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        problem ?: "Web oficial de Instagram. La sesión se guarda solo en este móvil; Valefor no ve tu contraseña.",
+                        problem ?: "Web oficial de $site. La sesión se guarda solo en este móvil; Valefor no ve tu contraseña.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (problem != null) Vf.Danger else Vf.TextDim,
                     )
@@ -121,7 +129,7 @@ fun LoginScreen(userAgent: String, isLoggedIn: () -> Boolean, onLoggedIn: () -> 
                 }
                 IconButton(onClick = {
                     problem = null
-                    webView?.loadUrl(LOGIN_URL)
+                    webView?.loadUrl(startUrl)
                 }) {
                     Icon(VfIcons.Refresh, contentDescription = "Recargar", tint = Vf.TextDim, modifier = Modifier.size(20.dp))
                 }
@@ -173,18 +181,18 @@ fun LoginScreen(userAgent: String, isLoggedIn: () -> Boolean, onLoggedIn: () -> 
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
-                                    problem = "No se pudo abrir Instagram: ${error?.description ?: "error de red"}. Toca Recargar."
+                                    problem = "No se pudo abrir $site: ${error?.description ?: "error de red"}. Toca Recargar."
                                 }
                             }
 
                             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
                                 if (request?.isForMainFrame == true) {
-                                    problem = "Instagram respondió con error ${response?.statusCode}. Toca Recargar."
+                                    problem = "$site respondió con error ${response?.statusCode}. Toca Recargar."
                                 }
                             }
                         }
                         webView = web
-                        loadUrl(LOGIN_URL)
+                        loadUrl(startUrl)
                     }
                 },
                 onRelease = {

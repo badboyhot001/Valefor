@@ -5,8 +5,8 @@
 **Responde SIEMPRE en español**: todos los mensajes al usuario, resúmenes, preguntas, avisos y descripciones de
 comandos, sin excepción y sin mezclar inglés. Solo el código, los nombres técnicos y los identificadores van en inglés.
 
-App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram con la sesión del propio usuario.
-Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
+App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram y Facebook con la sesión del
+propio usuario. Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
 
 ## Compilar
 
@@ -41,13 +41,27 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   móvil (permiso SAF que el usuario concede una vez); sin internet. Se copian a `DCIM/Valefor/WhatsApp`.
 - `data/Favorites.kt`: cuentas con estrella y aviso de publicaciones nuevas (se guardan en `Prefs`).
 - `data/Updates.kt`: avisa de versiones nuevas leyendo las Releases públicas de GitHub (`badboyhot001/Valefor`).
+- `data/FacebookClient.kt`, `data/FacebookPageBridge.kt`, `data/FacebookParsers.kt`: **todo lo que depende de Facebook**.
+  `FacebookPageBridge` abre la página real en un WebView oculto (con tu sesión) y lee su HTML ya cargado; a diferencia
+  de Instagram, no hace falta imitar llamadas internas porque el vídeo o la foto ya vienen dentro de esa misma página.
+  `FacebookParsers` saca de ahí el DASH (varios vídeos pueden convivir en una página; cada representación se identifica
+  por su `video_id` para no mezclar el audio de uno con el vídeo de otro) y tu nombre/foto propios (`/<tu-id>`, no
+  `/me/`, que redirige al muro genérico sin esos datos). Historias de Facebook: **no viables sin saltar su protección**
+  (la página carga vacía, con un token `dtsg`/`lsd` para consultas internas protegidas); descartadas, como las
+  destacadas de Instagram.
+- `data/FacebookSession.kt`, `data/FbAccounts.kt`: sesión y varias cuentas de Facebook, mismo patrón cifrado que
+  Instagram. `data/FbLinks.kt`: enlaces de `facebook.com`/`fb.watch`. `data/CookieJar.kt`: guarda las cookies de la
+  red que no es la activa al cambiar de cuenta, porque Android solo deja borrar todas las cookies de golpe.
 - `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantallas Home, Login (WebView) y Ajustes.
 
 ## Hoja de ruta
 
 1. ✅ Fase 1: login, posts, reels y carruseles (compartir / pegar / portapapeles).
 2. ✅ Fase 2: historias de las cuentas seguidas, varias cuentas.
-3. Fase 3 (0.4.0): modo rápido al compartir, descargas en segundo plano, vídeo 1080p, historias de varias cuentas
+3. ✅ Fase 3 (0.4.0): modo rápido al compartir, descargas en segundo plano, vídeo 1080p, historias de varias cuentas
    de golpe, carpeta por cuenta, copiar texto, fecha en la galería, bloqueo con huella, aviso de sesión caducada,
-   aviso de versiones nuevas, botín por creador. Probado en el móvil salvo modo rápido, 1080p y huella.
-4. Fase 4 (inspirada en Rposty, sin probar aún): perfil de una cuenta, tus guardados y favoritos con novedades.
+   aviso de versiones nuevas, botín por creador. Sin confirmar en el móvil: modo rápido y huella.
+4. ✅ Fase 4 (inspirada en Rposty, 0.4.0): perfil de una cuenta, tus guardados y favoritos con novedades.
+5. ✅ Fase 5 (0.5.0): estados de WhatsApp / Business.
+6. ✅ Fase 6 (0.6.0): Facebook — varias cuentas, vídeos/reels/fotos (enlace o compartir), tu nombre y foto propios.
+   Pendiente: álbumes de varias fotos (solo baja la primera) e historias (descartadas, ver arriba).

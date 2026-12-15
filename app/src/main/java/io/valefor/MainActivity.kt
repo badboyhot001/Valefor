@@ -53,6 +53,7 @@ import io.valefor.ui.home.HomeViewModel
 import io.valefor.ui.login.LoginScreen
 import io.valefor.ui.settings.SettingsScreen
 import io.valefor.ui.status.StatusScreen
+import io.valefor.data.FacebookSession
 import io.valefor.ui.status.StatusViewModel
 import io.valefor.ui.theme.ValeforTheme
 
@@ -180,7 +181,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Home, Login, Settings, Browse, Status }
+private enum class Screen { Home, Login, Settings, Browse, Status, Facebook }
 
 @Composable
 private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel) {
@@ -237,7 +238,28 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
                 screen = Screen.Home
             },
         )
-        Screen.Settings -> SettingsScreen(vm, onBack = { screen = Screen.Home }, onLogin = { screen = Screen.Login })
+        Screen.Settings -> SettingsScreen(
+            vm,
+            onBack = { screen = Screen.Home },
+            onLogin = { screen = Screen.Login },
+            onFacebook = { screen = Screen.Facebook },
+        )
+        // En pruebas: sesión de Facebook en el mismo navegador interno, con varias cuentas como Instagram.
+        Screen.Facebook -> LoginScreen(
+            userAgent = vm.userAgent,
+            isLoggedIn = vm::isFacebookLoggedIn,
+            onLoggedIn = {
+                vm.onFacebookLoggedIn()
+                screen = Screen.Settings
+            },
+            onBack = {
+                vm.onFacebookLoginClosed()
+                screen = Screen.Settings
+            },
+            title = "Facebook (pruebas)",
+            site = "Facebook",
+            startUrl = if (FacebookSession.isLoggedIn()) FacebookSession.BASE else FacebookSession.LOGIN_URL,
+        )
     }
 }
 

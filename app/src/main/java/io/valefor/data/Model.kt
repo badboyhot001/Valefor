@@ -16,6 +16,8 @@ data class MediaItem(
     val fileKey: String? = null,
     /** Manifiesto DASH del vídeo (XML). Trae calidades mayores que el MP4 directo, con imagen y audio aparte. */
     val dash: String? = null,
+    /** Si es true, [url] por sí solo no tiene audio (vídeos de Facebook): hace falta unir con [dash] siempre. */
+    val requiresDash: Boolean = false,
 )
 
 enum class PostKind { Post, Stories, Highlight }

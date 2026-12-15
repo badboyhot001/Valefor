@@ -1,14 +1,11 @@
 package io.valefor.data
 
 import android.webkit.CookieManager
-import android.webkit.WebStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
 
 /**
  * Sesiones de Instagram. La activa vive en las cookies del navegador interno de esta app; las demás cuentas
@@ -156,24 +153,14 @@ class SessionStore(private val prefs: Prefs, val userAgent: String) {
         }
     }
 
+    /** Borra la sesión de Instagram del navegador interno. La de Facebook (si hay) se conserva. */
     private suspend fun clearBrowser() {
-        val cm = CookieManager.getInstance()
-        suspendCancellableCoroutine { cont -> cm.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
-        cm.flush()
-        WebStorage.getInstance().deleteAllData()
+        val facebook = CookieJar.header(FacebookSession.BASE)
+        CookieJar.clearAll()
+        if (!facebook.isNullOrBlank()) CookieJar.restore(FacebookSession.BASE, ".facebook.com", facebook, setOf("xs", "fr", "datr"))
     }
 
-    private suspend fun restore(cookies: String) {
-        val cm = CookieManager.getInstance()
-        for ((name, value) in parseCookies(cookies)) {
-            val line = buildString {
-                append("$name=$value; Domain=.instagram.com; Path=/; Max-Age=$COOKIE_MAX_AGE; Secure")
-                if (name == "sessionid") append("; HttpOnly")
-            }
-            suspendCancellableCoroutine { cont -> cm.setCookie(InstagramClient.BASE, line) { if (cont.isActive) cont.resume(Unit) } }
-        }
-        cm.flush()
-    }
+    private suspend fun restore(cookies: String) = CookieJar.restore(InstagramClient.BASE, ".instagram.com", cookies, setOf("sessionid"))
 
     private fun loadAccounts(): List<Account> =
         prefs.accountsSealed?.let(Vault::open)?.let(AccountCodec::decode).orEmpty()
