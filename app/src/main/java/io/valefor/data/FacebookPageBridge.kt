@@ -12,6 +12,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -22,7 +24,11 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Abre la página real de Facebook en un navegador oculto, como lo haría una persona, y lee el HTML que
  * ya cargó. A diferencia de WebBridge (que imita las llamadas internas fetch() de Instagram), aquí no hace
- * falta imitar nada: el vídeo o la foto vienen ya dentro de esa misma página que sirve Facebook.
+ * falta imitar nada: el vídeo, la foto o la historia vienen ya dentro de esa misma página que sirve Facebook.
+ *
+ * Para historias se pide la vista de escritorio (como «Sitio para ordenadores» de Chrome): en la vista móvil
+ * Facebook solo devuelve una pantalla previa vacía, mientras que en escritorio ya entrega los datos de la
+ * historia sin llegar a reproducirla.
  */
 class FacebookPageBridge(private val context: Context, private val userAgent: String) {
 
@@ -31,6 +37,7 @@ class FacebookPageBridge(private val context: Context, private val userAgent: St
     private var webView: WebView? = null
     private var loaded: CompletableDeferred<Unit>? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    private val mutex = Mutex()
 
     private inner class JsApi {
         @JavascriptInterface
@@ -76,9 +83,21 @@ class FacebookPageBridge(private val context: Context, private val userAgent: St
     }
 
     /** Navega a [url] y devuelve la dirección final (tras redirecciones) y el HTML ya cargado. */
-    suspend fun load(url: String): Page {
+    suspend fun load(url: String, forceDesktop: Boolean = false): Page = mutex.withLock {
+        val wantDesktop = forceDesktop || FbLinks.parseStory(url) != null
+        val first = loadOnce(url, desktop = wantDesktop)
+        // Un enlace /share/... puede redirigir a /stories/...: si ocurrió con vista móvil, se reabre en escritorio.
+        if (!wantDesktop && FbLinks.parseStory(first.finalUrl) != null) {
+            return@withLock loadOnce(first.finalUrl, desktop = true)
+        }
+        first
+    }
+
+    private suspend fun loadOnce(url: String, desktop: Boolean): Page {
         val payload = withContext(Dispatchers.Main) {
             val wv = ensureWebView()
+            wv.settings.userAgentString = if (desktop) desktopUserAgent(userAgent) else userAgent
+            if (desktop) wv.layout(0, 0, 1280, 800) else wv.layout(0, 0, 1080, 1920)
             val pageLoaded = CompletableDeferred<Unit>()
             loaded = pageLoaded
             wv.loadUrl(url)
@@ -105,6 +124,12 @@ class FacebookPageBridge(private val context: Context, private val userAgent: St
         val o = JSONObject(payload)
         return Page(finalUrl = o.optString("url"), html = o.optString("html"))
     }
+
+    /** Igual que «Sitio para ordenadores» de Chrome: misma versión del navegador, plataforma de escritorio. */
+    private fun desktopUserAgent(mobileUa: String): String =
+        mobileUa
+            .replace(Regex("""\(Linux; Android [^)]+\)"""), "(X11; Linux x86_64)")
+            .replace(" Mobile ", " ")
 
     private fun script(id: String): String {
         val q = JSONObject.quote(id)

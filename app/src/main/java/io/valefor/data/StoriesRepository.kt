@@ -57,19 +57,28 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
         ig.getJsonQuick("$BASE/api/v1/media/$id/info/")?.optJSONArray("items")?.optJSONObject(0)
 
     /**
-     * Una destacada por su enlace, con la vía clásica (reels_media). Instagram ya solo da las destacadas a su
-     * propia web mediante consultas internas protegidas, así que si esta vía falla no hay alternativa.
+     * Una destacada por su enlace: primero lee el HTML de `instagram.com/stories/highlights/<id>/` (que trae
+     * incrustado `xdt_api__v1__feed__reels_media__connection` igual que los perfiles) y deja `reels_media`
+     * como respaldo.
      */
     suspend fun highlight(id: String): IgPost {
         requireLogin()
         val reelId = "highlight:$id"
+        val html = ig.getPage("$BASE/stories/highlights/$id/")
+        ProfileParser.highlightReel(html, reelId)?.let { node ->
+            var post = MediaParsers.storyReel(node, PostKind.Highlight, SOURCE)
+            if (post.owner == "instagram" && post.ownerId != null) {
+                ProfileParser.fromEditPage(html, post.ownerId!!)?.let { p ->
+                    post = post.copy(owner = p.username ?: post.owner, ownerPic = post.ownerPic ?: p.picUrl)
+                }
+            }
+            if (post.items.isNotEmpty()) return post
+        }
         return ig.getJsonOrNull("$BASE/api/v1/feed/reels_media/?reel_ids=${URLEncoder.encode(reelId, "UTF-8")}")
             ?.let { MediaParsers.reelFrom(it, reelId) }
             ?.let { MediaParsers.storyReel(it, PostKind.Highlight, SOURCE) }
             ?.takeIf { it.items.isNotEmpty() }
-            ?: throw IgException.Unsupported(
-                "Instagram ya no deja abrir destacadas fuera de su app. Puedes descargar las historias activas de esa cuenta desde la bandeja.",
-            )
+            ?: throw IgException.NotFound()
     }
 
     private companion object {

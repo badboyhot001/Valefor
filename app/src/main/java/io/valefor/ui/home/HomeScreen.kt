@@ -104,6 +104,7 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
+    val fbLoggedIn by vm.facebookLoggedIn.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
@@ -120,8 +121,9 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
     val postKey = state.post?.let { "${it.kind}:${it.shortcode}" }
     LaunchedEffect(postKey) {
         if (postKey == null) return@LaunchedEffect
-        // Orden: cabecera, [actualización], sesión, [historias], [favoritos], [portapapeles], invocar, resultado.
+        // Orden: cabecera, [actualización], sesión, [historias IG], [historias FB], [favoritos], [portapapeles], invocar, resultado.
         val index = 2 + (if (state.update != null) 1 else 0) + (if (loggedIn) 1 else 0) +
+            (if (fbLoggedIn) 1 else 0) +
             (if (loggedIn && favorites.isNotEmpty()) 1 else 0) +
             (if (state.clipboardSuggestion != null) 1 else 0) + 1
         listState.animateScrollToItem(index)
@@ -166,8 +168,45 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
                 )
             }
             if (loggedIn) {
-                item(key = "stories") { StoriesTray(state, vm) }
-                if (favorites.isNotEmpty()) item(key = "favorites") { FavoritesCard(favorites, state, vm) }
+                item(key = "stories") {
+                    StoriesTrayCard(
+                        title = if (fbLoggedIn) "Historias de Instagram" else "Historias de tus seguidos",
+                        tray = state.tray,
+                        loading = state.trayLoading,
+                        error = state.trayError,
+                        openingId = state.openingReel,
+                        bulkSelected = state.bulkSelected,
+                        bulkText = state.bulkText,
+                        emptyText = "Nadie a quien sigues tiene historias ahora.",
+                        onReload = { vm.loadTray(force = true) },
+                        onOpen = vm::openReel,
+                        onToggleBulk = vm::toggleBulk,
+                        onClearBulk = vm::clearBulk,
+                        onDownloadBulk = vm::downloadBulk,
+                    )
+                }
+            }
+            if (fbLoggedIn) {
+                item(key = "fb-stories") {
+                    StoriesTrayCard(
+                        title = "Historias de Facebook",
+                        tray = state.fbTray,
+                        loading = state.fbTrayLoading,
+                        error = state.fbTrayError,
+                        openingId = state.openingFbReel,
+                        bulkSelected = state.fbBulkSelected,
+                        bulkText = state.fbBulkText,
+                        emptyText = "Nadie tiene historias activas en Facebook ahora.",
+                        onReload = { vm.loadFbTray(force = true) },
+                        onOpen = vm::openFbReel,
+                        onToggleBulk = vm::toggleFbBulk,
+                        onClearBulk = vm::clearFbBulk,
+                        onDownloadBulk = vm::downloadFbBulk,
+                    )
+                }
+            }
+            if (loggedIn && favorites.isNotEmpty()) {
+                item(key = "favorites") { FavoritesCard(favorites, state, vm) }
             }
             state.clipboardSuggestion?.let { url ->
                 item(key = "clip") { ClipboardBanner(url, onAccept = vm::acceptSuggestion, onDismiss = vm::dismissSuggestion) }
@@ -190,7 +229,7 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
                 history.groupBy { it.owner }.forEach { (owner, entries) ->
                     val open = owner in openCreators
                     item(key = "creator:$owner") {
-                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { loggedIn && !isWhatsApp(owner) }) {
+                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { loggedIn && isInstagramOwner(owner) }) {
                             openCreators = if (open) openCreators - owner else openCreators + owner
                         }
                     }
@@ -460,49 +499,63 @@ private fun ago(seconds: Long): String {
 }
 
 @Composable
-private fun StoriesTray(state: HomeUiState, vm: HomeViewModel) {
-    val selecting = state.bulkSelected.isNotEmpty()
+private fun StoriesTrayCard(
+    title: String,
+    tray: List<StoryReel>,
+    loading: Boolean,
+    error: String?,
+    openingId: String?,
+    bulkSelected: Set<String>,
+    bulkText: String?,
+    emptyText: String,
+    onReload: () -> Unit,
+    onOpen: (StoryReel) -> Unit,
+    onToggleBulk: (StoryReel) -> Unit,
+    onClearBulk: () -> Unit,
+    onDownloadBulk: () -> Unit,
+) {
+    val selecting = bulkSelected.isNotEmpty()
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle("Historias de tus seguidos", Modifier.weight(1f))
-            if (state.trayLoading) {
+            SectionTitle(title, Modifier.weight(1f))
+            if (loading) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = Vf.Jade, strokeWidth = 2.dp)
             } else {
-                IconButton(onClick = { vm.loadTray(force = true) }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onReload, modifier = Modifier.size(32.dp)) {
                     Icon(VfIcons.Refresh, contentDescription = "Recargar", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
                 }
             }
         }
         when {
-            state.trayError != null && state.tray.isEmpty() ->
-                Text(state.trayError, style = MaterialTheme.typography.bodySmall, color = Vf.Danger)
-            state.tray.isEmpty() && !state.trayLoading ->
-                Text("Nadie a quien sigues tiene historias ahora.", style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
-            state.tray.isEmpty() -> Spacer(Modifier.height(78.dp))
+            error != null && tray.isEmpty() ->
+                Text(error, style = MaterialTheme.typography.bodySmall, color = Vf.Danger)
+            tray.isEmpty() && !loading ->
+                Text(emptyText, style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
+            tray.isEmpty() -> Spacer(Modifier.height(78.dp))
             else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.tray, key = { it.userId }) { reel ->
+                items(tray, key = { it.userId }) { reel ->
                     StoryBubble(
                         reel,
-                        opening = state.openingReel == reel.userId,
-                        checked = reel.userId in state.bulkSelected,
-                        enabled = state.bulkText == null,
-                        onClick = { if (selecting) vm.toggleBulk(reel) else vm.openReel(reel) },
-                        onLongClick = { vm.toggleBulk(reel) },
+                        opening = openingId == reel.userId,
+                        checked = reel.userId in bulkSelected,
+                        enabled = bulkText == null,
+                        onClick = { if (selecting) onToggleBulk(reel) else onOpen(reel) },
+                        onLongClick = { onToggleBulk(reel) },
                     )
                 }
             }
         }
         when {
-            state.bulkText != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            bulkText != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = Vf.Jade, strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text(state.bulkText, style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+                Text(bulkText, style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
             }
             selecting -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton("Cancelar", onClick = vm::clearBulk, icon = VfIcons.Close, modifier = Modifier.weight(1f))
+                GhostButton("Cancelar", onClick = onClearBulk, icon = VfIcons.Close, modifier = Modifier.weight(1f))
                 PrimaryButton(
-                    "Bajar ${state.bulkSelected.size} ${if (state.bulkSelected.size == 1) "cuenta" else "cuentas"}",
-                    onClick = vm::downloadBulk,
+                    "Bajar ${bulkSelected.size} ${if (bulkSelected.size == 1) "cuenta" else "cuentas"}",
+                    onClick = onDownloadBulk,
                     icon = VfIcons.Download,
                     modifier = Modifier.weight(1.4f),
                 )
@@ -906,14 +959,16 @@ private fun entryKind(e: HistoryEntry): String {
     return when {
         "_estado_" in e.name -> "Estado · $what"
         "_historia_" in e.name -> "Historia · $what"
+        "_destacada_" in e.name -> "Destacada · $what"
         else -> "Publicación · $what"
     }
 }
 
-/** Los estados de WhatsApp van al botín con la app como "creador" (los @ de Instagram nunca llevan mayúsculas). */
-private fun isWhatsApp(owner: String) = owner.startsWith("WhatsApp")
+/** Los @ de Instagram son siempre minúsculas, números, punto o guion bajo; WhatsApp y Facebook llevan mayúsculas/espacios. */
+private val igOwnerRegex = Regex("^[a-z0-9_.]{1,30}$")
+private fun isInstagramOwner(owner: String) = igOwnerRegex.matches(owner)
 
-private fun ownerLabel(owner: String) = if (isWhatsApp(owner)) owner else "@$owner"
+private fun ownerLabel(owner: String) = if (isInstagramOwner(owner)) "@$owner" else owner
 
 /** Acceso a los estados de WhatsApp: no depende de tener cuenta de Instagram. */
 @Composable

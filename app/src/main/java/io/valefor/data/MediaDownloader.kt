@@ -51,7 +51,8 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
                 else -> "image/jpeg"
             }
             val suffix = if (post.items.size > 1) "_${item.index + 1}" else ""
-            val name = item.fileKey?.let { "${post.owner}_$it.$ext" } ?: "${post.owner}_${post.shortcode}$suffix.$ext"
+            val ownerBase = safeFileName(post.owner)
+            val name = item.fileKey?.let { "${ownerBase}_$it.$ext" } ?: "${ownerBase}_${post.shortcode}$suffix.$ext"
             val collection = if (item.isVideo) VIDEOS else IMAGES
             val accountDir = "$DIR${safeFolder(post.owner)}/"
             val dir = if (opts.perAccountFolder) accountDir else DIR
@@ -321,5 +322,8 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
 
         /** Nombre de carpeta seguro: los @usuario de Instagram ya lo son, pero por si acaso. */
         fun safeFolder(owner: String) = owner.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "instagram" }
+
+        /** Limpia caracteres prohibidos en nombres de archivo (relevante para nombres de Facebook). */
+        fun safeFileName(owner: String) = owner.replace(Regex("""[/\\:*?"<>|\r\n]+"""), "_").trim().take(60).ifBlank { "valefor" }
     }
 }

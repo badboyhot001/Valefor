@@ -109,16 +109,22 @@ object MediaParsers {
 
     /** Historias de una cuenta o una destacada. Puede volver sin archivos (no hay historias activas). */
     fun storyReel(reel: JSONObject, kind: PostKind, source: String): IgPost {
+        val items = reel.optJSONArray("items")?.objects().orEmpty()
         val user = reel.optJSONObject("user")
+        val itemUser = items.firstNotNullOfOrNull { it.optJSONObject("user") }
+        val owner = user?.str("username") ?: itemUser?.str("username") ?: "instagram"
+        val ownerPic = user?.str("profile_pic_url") ?: itemUser?.str("profile_pic_url")
+        val ownerId = user?.str("pk") ?: user?.str("pk_id") ?: user?.str("id")
+            ?: itemUser?.str("pk") ?: itemUser?.str("pk_id") ?: itemUser?.str("id")
         return storyPost(
-            items = reel.optJSONArray("items")?.objects().orEmpty(),
+            items = items,
             reelId = reel.str("id").orEmpty(),
-            owner = user?.str("username") ?: "instagram",
-            ownerPic = user?.str("profile_pic_url"),
+            owner = owner,
+            ownerPic = ownerPic,
             caption = if (kind == PostKind.Highlight) reel.str("title") else null,
             kind = kind,
             source = source,
-            ownerId = user?.str("pk") ?: user?.str("pk_id"),
+            ownerId = ownerId,
         )
     }
 

@@ -1,8 +1,11 @@
 package io.valefor.data
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 /**
- * Convierte el HTML de una página de Facebook (vídeo, reel o publicación) en un [IgPost]. Sin dependencias
- * de Android: se prueba en JVM. El HTML ya trae el vídeo o la foto: no hace ninguna petición nueva.
+ * Convierte el HTML de una página de Facebook (vídeo, reel, historia o publicación) en un [IgPost]. Sin
+ * dependencias de Android: se prueba en JVM. El HTML ya trae el vídeo o la foto: no hace ninguna petición nueva.
  */
 object FacebookParsers {
 
@@ -19,6 +22,7 @@ object FacebookParsers {
     private val ogTitle = Regex("""<meta\s+(?:property="og:title"\s+content="([^"]*)"|content="([^"]*)"\s+property="og:title")""")
     private val ogDesc = Regex("""<meta\s+(?:property="og:description"\s+content="([^"]*)"|content="([^"]*)"\s+property="og:description")""")
     private val ogImage = Regex("""<meta\s+(?:property="og:image"\s+content="([^"]*)"|content="([^"]*)"\s+property="og:image")""")
+    private val jsonScript = Regex("""<script[^>]*type="application/json"[^>]*>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
     private val baseUrl = Regex(""""base_url"\s*:\s*"([^"]+)"""")
     private val widthField = Regex(""""width"\s*:\s*(\d+)""")
     private val heightField = Regex(""""height"\s*:\s*(\d+)""")
@@ -30,19 +34,94 @@ object FacebookParsers {
     private val efgParam = Regex("""[?&]efg=([^&"]+)""")
     private val videoIdField = Regex(""""video_id"\s*:\s*(\d+)""")
     private val pageTitle = Regex("""<title>([^<]*)</title>""")
+    private val genericFbTitle = Regex("""^(?:\(\d+\+?\)\s*)?Facebook$""", RegexOption.IGNORE_CASE)
     private val profilePic = Regex(""""(https://[^"]*?t1\.6435-9[^"]*)"""")
 
     /**
-     * @usuario y foto de la página del perfil propio (`facebook.com/<id>`, el id numérico de la sesión):
-     * esta página no trae og:title ni og:image (no es un vídeo ni una foto compartible), así que el nombre
-     * sale del `<title>` y la foto, del único `t1.6435-9` de la página: así etiqueta Facebook la propia,
-     * mostrada en grande en la cabecera del perfil, a diferencia de las miniaturas de otras personas.
+     * Nombre y foto de la cuenta activa de Facebook.
+     *
+     * En la vista de escritorio cualquier página de Facebook incrusta en `<script type="application/json">`
+     * dos bloques fiables con los datos del usuario conectado:
+     * - `CurrentUserInitialData` (`NAME`, `USER_ID`/`ACCOUNT_ID`)
+     * - `viewer.actor` (`id`, `profile_picture.uri`)
+     * Si no están (HTML móvil clásico), recurre al `<title>` (descartando títulos genéricos como
+     * «Facebook» o «(20+) Facebook») y a la foto `t1.6435-9` de la cabecera.
      */
-    fun parseOwnProfile(rawHtml: String): Pair<String?, String?> {
+    fun parseOwnProfile(rawHtml: String, userId: String? = null): Pair<String?, String?> {
+        var name: String? = null
+        var pic: String? = null
+
+        for (m in jsonScript.findAll(rawHtml)) {
+            val body = m.groupValues[1]
+            val hasUser = "CurrentUserInitialData" in body
+            val hasViewer = "\"viewer\"" in body && "\"actor\"" in body && "profile_picture" in body
+            if (!hasUser && !hasViewer) continue
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            if (name == null && hasUser) name = findCurrentUserName(root, userId)
+            if (pic == null && hasViewer) pic = findViewerAvatar(root, userId)
+            if (name != null && pic != null) return name to pic
+        }
+
         val html = decode(rawHtml)
-        val name = firstGroup(pageTitle, html)?.let(::decode)?.trim()?.takeIf { it.isNotBlank() }
-        val pic = firstGroup(profilePic, html)?.let(::decode)?.takeIf { it.isNotBlank() }
+        if (name == null) {
+            name = firstGroup(pageTitle, html)?.let(::decode)?.trim()
+                ?.replace(Regex("""^\(\d+\+?\)\s*"""), "")
+                ?.removeSuffix(" | Facebook")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && !genericFbTitle.matches(it) }
+        }
+        if (pic == null) {
+            pic = firstGroup(profilePic, html)?.let(::decode)?.takeIf { it.isNotBlank() }
+        }
         return name to pic
+    }
+
+    private fun findCurrentUserName(value: Any?, userId: String?): String? {
+        when (value) {
+            is JSONArray -> {
+                if (value.length() >= 3 && value.optString(0) == "CurrentUserInitialData") {
+                    val data = value.optJSONObject(2)
+                    val uid = data?.str("USER_ID") ?: data?.str("ACCOUNT_ID")
+                    if (userId == null || uid == null || uid == userId) {
+                        data?.str("NAME")?.let { return it }
+                    }
+                }
+                for (i in 0 until value.length()) {
+                    findCurrentUserName(value.opt(i), userId)?.let { return it }
+                }
+            }
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    findCurrentUserName(value.opt(keys.next()), userId)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findViewerAvatar(value: Any?, userId: String?): String? {
+        when (value) {
+            is JSONObject -> {
+                val actor = value.optJSONObject("viewer")?.optJSONObject("actor")
+                if (actor != null) {
+                    val aid = actor.str("id")
+                    if (userId == null || aid == null || aid == userId) {
+                        actor.optJSONObject("profile_picture")?.str("uri")?.let { return it }
+                    }
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    findViewerAvatar(value.opt(keys.next()), userId)?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until value.length()) {
+                    findViewerAvatar(value.opt(i), userId)?.let { return it }
+                }
+            }
+        }
+        return null
     }
 
     /**
@@ -68,6 +147,13 @@ object FacebookParsers {
     fun parse(rawHtml: String, finalUrl: String): IgPost {
         val html = decode(rawHtml)
         if (loginForm.containsMatchIn(html)) throw FbException.NeedsLogin()
+
+        // Historias: Facebook entrega el contenedor completo en <script type="application/json"> (vista escritorio).
+        // Se lee desde rawHtml antes de decode() para no romper el JSON ni el XML DASH incrustado.
+        val storyRef = FbLinks.parseStory(finalUrl)
+        if (storyRef != null) {
+            return parseStories(rawHtml, storyRef) ?: throw FbException.NotFound()
+        }
 
         val title = firstGroup(ogTitle, html)?.let(::decode)?.trim()
         val description = firstGroup(ogDesc, html)?.let(::decode)?.trim()
@@ -117,6 +203,215 @@ object FacebookParsers {
             takenAt = 0,
             items = listOf(item),
             source = "Facebook",
+        )
+    }
+
+    /**
+     * Bandeja de historias activas de Facebook (`unified_stories_buckets`) incrustada en `<script type="application/json">`
+     * de la vista de escritorio. Descarta contenedores sin tarjetas activas (como el propio cuando no publicaste).
+     */
+    fun parseStoryTray(rawHtml: String): List<StoryReel> {
+        if (loginForm.containsMatchIn(decode(rawHtml))) throw FbException.NeedsLogin()
+        val seenIds = mutableSetOf<String>()
+        val reels = mutableListOf<StoryReel>()
+        for (m in jsonScript.findAll(rawHtml)) {
+            val body = m.groupValues[1]
+            if ("unified_stories_buckets" !in body) continue
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            val bucketLists = mutableListOf<JSONArray>()
+            collectBucketEdges(root, bucketLists)
+            for (edges in bucketLists) {
+                for (edge in edges.objects()) {
+                    val node = edge.optJSONObject("node") ?: continue
+                    val id = node.str("id") ?: continue
+                    val cardEdges = bucketEdges(node)
+                    if (cardEdges.isEmpty()) continue
+                    if (!seenIds.add(id)) continue
+                    val ownerObj = node.optJSONObject("story_bucket_owner") ?: node.optJSONObject("owner")
+                    val name = ownerObj?.str("name") ?: continue
+                    val pic = node.optJSONObject("owner")?.optJSONObject("profile_picture")?.str("uri")
+                        ?: ownerObj.optJSONObject("profile_picture")?.str("uri")
+                        ?: ownerObj.optJSONObject("placeholder_picture")?.str("uri")
+                    val cardNodes = cardEdges.mapNotNull { it.optJSONObject("node") }
+                    val mediaIds = cardNodes.mapNotNull { it.str("id") }
+                    val latestAt = cardNodes.maxOfOrNull { it.optLong("creation_time") } ?: 0L
+                    val seen = cardNodes.isNotEmpty() && cardNodes.all {
+                        it.optJSONObject("story_card_seen_state")?.optBoolean("is_seen_by_viewer", false) == true
+                    }
+                    reels += StoryReel(
+                        userId = id,
+                        username = name,
+                        picUrl = pic,
+                        latestAt = latestAt,
+                        seen = seen,
+                        count = cardNodes.size,
+                        mediaIds = mediaIds,
+                    )
+                }
+            }
+        }
+        return reels
+    }
+
+    private fun collectBucketEdges(value: Any?, out: MutableList<JSONArray>) {
+        when (value) {
+            is JSONObject -> {
+                value.optJSONObject("unified_stories_buckets")?.optJSONArray("edges")?.let { out += it }
+                val keys = value.keys()
+                while (keys.hasNext()) collectBucketEdges(value.opt(keys.next()), out)
+            }
+            is JSONArray -> {
+                for (i in 0 until value.length()) collectBucketEdges(value.opt(i), out)
+            }
+        }
+    }
+
+    /**
+     * Historias de Facebook: la vista de escritorio incrusta en `<script type="application/json">` el objeto
+     * del contenedor (`unified_stories_with_notes` o `unified_stories`) con todas las tarjetas activas, sus
+     * vídeos (DASH + MP4 progresivo) y sus fotos, sin llegar a reproducir la historia.
+     */
+    private fun parseStories(rawHtml: String, ref: FbLinks.StoryRef): IgPost? {
+        val buckets = mutableListOf<JSONObject>()
+        for (m in jsonScript.findAll(rawHtml)) {
+            val body = m.groupValues[1]
+            if ("unified_stories_with_notes" !in body && "unified_stories" !in body) continue
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            collectStoryBuckets(root, buckets)
+        }
+        if (buckets.isEmpty()) return null
+
+        val bucket = buckets.firstOrNull { it.str("id") == ref.bucketId }
+            ?: ref.cardId?.let { cid -> buckets.firstOrNull { bucketEdges(it).any { e -> e.optJSONObject("node")?.str("id") == cid } } }
+            ?: buckets.first()
+
+        val ownerObj = bucket.optJSONObject("story_bucket_owner") ?: bucket.optJSONObject("owner")
+        val ownerName = ownerObj?.str("name") ?: "Facebook"
+        val ownerPic = ownerObj?.optJSONObject("profile_picture")?.str("uri")
+        val ownerId = ownerObj?.str("id")
+        val seenIds = mutableSetOf<String>()
+        val items = mutableListOf<MediaItem>()
+
+        for (edge in bucketEdges(bucket)) {
+            val node = edge.optJSONObject("node") ?: continue
+            val cardId = node.str("id")
+            if (cardId != null && !seenIds.add(cardId)) continue
+            val info = node.optJSONObject("story_card_info")
+            val cardNum = info?.str("story_card_id") ?: cardId?.replace(Regex("[^A-Za-z0-9_-]"), "")
+            val takenAt = node.optLong("creation_time")
+            val storyThumb = info?.optJSONObject("story_thumbnail")?.str("uri")
+            val attachments = node.optJSONArray("attachments")?.objects().orEmpty()
+            for (att in attachments) {
+                val media = att.optJSONObject("media") ?: continue
+                val item = storyMediaItem(media, items.size, cardId, cardNum, takenAt, storyThumb) ?: continue
+                items += item
+                break
+            }
+        }
+        if (items.isEmpty()) return null
+
+        return IgPost(
+            shortcode = bucket.str("id") ?: ref.bucketId,
+            owner = ownerName,
+            ownerPic = ownerPic,
+            caption = null,
+            takenAt = items.maxOfOrNull { it.takenAt } ?: 0,
+            items = items,
+            source = "Facebook",
+            kind = PostKind.Stories,
+            ownerId = ownerId,
+        )
+    }
+
+    private fun bucketEdges(bucket: JSONObject): List<JSONObject> =
+        (bucket.optJSONObject("unified_stories_with_notes") ?: bucket.optJSONObject("unified_stories"))
+            ?.optJSONArray("edges")
+            ?.objects()
+            .orEmpty()
+
+    /** Busca recursivamente contenedores de historias que ya traigan `attachments` (descarta resúmenes de la bandeja). */
+    private fun collectStoryBuckets(value: Any?, out: MutableList<JSONObject>) {
+        when (value) {
+            is JSONObject -> {
+                if (value.has("unified_stories_with_notes") || value.has("unified_stories")) {
+                    val hasAttachments = bucketEdges(value).any { e ->
+                        (e.optJSONObject("node")?.optJSONArray("attachments")?.length() ?: 0) > 0
+                    }
+                    if (hasAttachments) out += value
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    collectStoryBuckets(value.opt(keys.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until value.length()) collectStoryBuckets(value.opt(i), out)
+            }
+        }
+    }
+
+    private fun storyMediaItem(
+        media: JSONObject,
+        index: Int,
+        cardId: String?,
+        cardNum: String?,
+        takenAt: Long,
+        storyThumb: String?,
+    ): MediaItem? {
+        val type = media.str("__typename")
+        val vdr = media.optJSONObject("videoDeliveryResponseFragment")?.optJSONObject("videoDeliveryResponseResult")
+        val dashXml = vdr?.optJSONArray("dash_manifests")?.objects()?.firstNotNullOfOrNull { it.str("manifest_xml") }
+            ?: media.str("dash_manifest")
+        val progressive = vdr?.optJSONArray("progressive_urls")?.objects().orEmpty()
+        val directMp4 = progressive.firstOrNull {
+            it.optJSONObject("metadata")?.str("quality").equals("HD", ignoreCase = true)
+        }?.str("progressive_url")
+            ?: progressive.firstNotNullOfOrNull { it.str("progressive_url") }
+            ?: media.str("playable_url_quality_hd")
+            ?: media.str("browser_native_hd_url")
+            ?: media.str("playable_url")
+            ?: media.str("browser_native_sd_url")
+
+        val isVideo = type == "Video" || dashXml != null || directMp4 != null
+        val fileKey = "historia_${cardNum?.takeIf { it.isNotBlank() } ?: (index + 1)}"
+
+        if (isVideo) {
+            val fallbackUrl = directMp4 ?: dashXml?.let { Dash.best(it, 0)?.video?.url } ?: return null
+            val thumb = storyThumb
+                ?: media.optJSONObject("preferred_thumbnail")?.optJSONObject("image")?.str("uri")
+                ?: media.optJSONObject("previewImage")?.str("uri")
+                ?: media.optJSONObject("blurred_image")?.str("uri")
+                ?: fallbackUrl
+            // width/height = 0 para que Dash.best elija siempre la mayor resolución del DASH cuando maxQuality está activo.
+            return MediaItem(
+                index = index,
+                isVideo = true,
+                url = fallbackUrl,
+                thumbUrl = thumb,
+                width = 0,
+                height = 0,
+                id = cardId,
+                takenAt = takenAt,
+                fileKey = fileKey,
+                dash = dashXml,
+                requiresDash = directMp4 == null,
+            )
+        }
+
+        val imgObj = media.optJSONObject("image")
+            ?: media.optJSONObject("photo_image")
+            ?: media.optJSONObject("previewImage")
+        val photoUrl = imgObj?.str("uri") ?: storyThumb ?: return null
+        return MediaItem(
+            index = index,
+            isVideo = false,
+            url = photoUrl,
+            thumbUrl = storyThumb ?: photoUrl,
+            width = imgObj?.optInt("width") ?: media.optInt("width"),
+            height = imgObj?.optInt("height") ?: media.optInt("height"),
+            id = cardId,
+            takenAt = takenAt,
+            fileKey = fileKey,
         )
     }
 

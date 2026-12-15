@@ -54,8 +54,16 @@ data class HomeUiState(
     val bulkText: String? = null,
     /** Versión nueva disponible en GitHub. */
     val update: Release? = null,
+    val checkingUpdates: Boolean = false,
     /** Avance de la revisión de novedades de tus favoritos; null si no hay ninguna en marcha. */
     val favCheckText: String? = null,
+    /** Bandeja de historias activas de Facebook. */
+    val fbTray: List<StoryReel> = emptyList(),
+    val fbTrayLoading: Boolean = false,
+    val fbTrayError: String? = null,
+    val openingFbReel: String? = null,
+    val fbBulkSelected: Set<String> = emptySet(),
+    val fbBulkText: String? = null,
 )
 
 class HomeViewModel(private val c: AppContainer) : ViewModel() {
@@ -92,6 +100,9 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var bulkJob: Job? = null
     private var favJob: Job? = null
     private var fbAccountJob: Job? = null
+    private var fbTrayAttemptAt = 0L
+    private var fbTrayJob: Job? = null
+    private var fbBulkJob: Job? = null
 
     init {
         // Una sola vez: lo descargado con la 0.2.0 pasa a DCIM/Valefor, donde la galería sí lo enseña.
@@ -106,14 +117,15 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch { c.downloadCenter.states.collect { refreshItemStates() } }
         viewModelScope.launch { c.downloadCenter.messages.collect { _messages.tryEmit(it) } }
         checkUpdates()
-        fetchFbProfileIfMissing()
     }
 
     fun isLoggedInNow() = c.session.isLoggedIn()
 
     fun onResume() {
         c.session.refresh()
+        c.facebook.refresh()
         loadTray()
+        loadFbTray()
         // Si la cuenta está vinculada pero aún no sabemos el @usuario, reintentar como mucho cada 10 min.
         val now = System.currentTimeMillis()
         if (c.session.isLoggedIn() && c.session.profile.value?.username == null && now - profileAttemptAt > PROFILE_RETRY_MS) {
@@ -164,9 +176,13 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         if (input.isBlank()) return
         if (FbLinks.matches(input)) {
             fetch {
-                val post = c.facebookClient.fetch(input)
+                val res = c.facebookClient.fetch(input)
                 lastSummoned = input
-                show(post, post.items.indices.toSet())
+                if (res.post.kind == PostKind.Stories) {
+                    showStories(res.post, res.selectedId)
+                } else {
+                    show(res.post, res.post.items.indices.toSet())
+                }
                 if (autoDownload) downloadSelected()
             }
             return
@@ -319,11 +335,12 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 onIgError(e)
                 fail(e.message)
             } catch (e: FbException) {
+                if (e is FbException.NeedsLogin && c.facebook.isLoggedIn()) c.facebook.markExpired()
                 fail(e.message)
             } catch (e: Exception) {
                 fail("Algo falló: ${e.message ?: e.javaClass.simpleName}")
             } finally {
-                _state.update { it.copy(loading = false, openingReel = null, loadingText = null) }
+                _state.update { it.copy(loading = false, openingReel = null, openingFbReel = null, loadingText = null) }
             }
         }
     }
@@ -545,29 +562,107 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Entró en Facebook dentro del navegador interno: guarda la cuenta. */
     fun onFacebookLoggedIn() {
         c.facebook.refresh()
+        resetFbTray()
         val name = c.facebook.accounts.value.firstOrNull { it.id == c.facebook.activeId.value }?.label
         _messages.tryEmit(if (name != null) "Cuenta de Facebook vinculada: $name" else "Cuenta de Facebook vinculada")
-        fetchFbProfileIfMissing()
+        loadFbTray(force = true)
     }
 
     fun switchFbAccount(id: String) {
         if (id == c.facebook.activeId.value) return
         runFbAccountChange {
+            resetFbTray()
             val ok = c.switchFbAccount(id)
             val name = c.facebook.accounts.value.firstOrNull { it.id == id }?.label ?: "la cuenta"
             _messages.tryEmit(if (ok) "Ahora usas $name en Facebook" else "La sesión de $name caducó. Vuelve a entrar con ella.")
-            if (ok) fetchFbProfileIfMissing()
+            if (ok) loadFbTray(force = true)
         }
     }
 
-    /** @usuario y foto de la cuenta activa, si todavía no se tienen: no bloquea nada si Facebook no responde. */
-    private fun fetchFbProfileIfMissing() {
-        val id = c.facebook.activeId.value ?: return
-        val account = c.facebook.accounts.value.firstOrNull { it.id == id } ?: return
-        if (account.name != null && account.picUrl != null) return
-        viewModelScope.launch {
-            val (name, pic) = runCatching { c.facebookClient.fetchOwnProfile() }.getOrDefault(null to null)
-            c.facebook.updateProfile(id, name, pic)
+    /** Bandeja de historias de Facebook. Se recarga como mucho cada 5 minutos salvo que se pida. */
+    fun loadFbTray(force: Boolean = false) {
+        if (!c.facebook.isLoggedIn()) {
+            _state.update { it.copy(fbTray = emptyList(), fbTrayError = null, fbBulkSelected = emptySet()) }
+            return
+        }
+        val s = _state.value
+        if (s.fbTrayLoading) return
+        if (!force && fbTrayAttemptAt != 0L && System.currentTimeMillis() - fbTrayAttemptAt < TRAY_TTL_MS) return
+        fbTrayAttemptAt = System.currentTimeMillis()
+        fbTrayJob = viewModelScope.launch {
+            _state.update { it.copy(fbTrayLoading = true, fbTrayError = null) }
+            try {
+                val tray = c.facebookClient.tray()
+                val ids = tray.map { it.userId }.toSet()
+                _state.update { it.copy(fbTray = tray, fbBulkSelected = it.fbBulkSelected intersect ids) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is FbException.NeedsLogin && c.facebook.isLoggedIn()) c.facebook.markExpired()
+                _state.update { it.copy(fbTrayError = e.message ?: "No se pudo cargar la bandeja de Facebook") }
+            } finally {
+                _state.update { it.copy(fbTrayLoading = false) }
+            }
+        }
+    }
+
+    /** Abre las historias de una cuenta de la bandeja de Facebook. */
+    fun openFbReel(reel: StoryReel) {
+        _state.update { it.copy(openingFbReel = reel.userId) }
+        fetch { showStories(c.facebookClient.reelStories(reel), null) }
+    }
+
+    fun toggleFbBulk(reel: StoryReel) = _state.update {
+        if (it.fbBulkText != null) it
+        else it.copy(fbBulkSelected = if (reel.userId in it.fbBulkSelected) it.fbBulkSelected - reel.userId else it.fbBulkSelected + reel.userId)
+    }
+
+    fun clearFbBulk() = _state.update { if (it.fbBulkText != null) it else it.copy(fbBulkSelected = emptySet()) }
+
+    fun downloadFbBulk() {
+        val s = _state.value
+        val reels = s.fbTray.filter { it.userId in s.fbBulkSelected }
+        if (reels.isEmpty() || fbBulkJob?.isActive == true) return
+        fbBulkJob = viewModelScope.launch {
+            var queued = 0
+            var accounts = 0
+            try {
+                reels.forEachIndexed { i, reel ->
+                    _state.update { it.copy(fbBulkText = "Cuenta ${i + 1} de ${reels.size} · ${reel.username}") }
+                    try {
+                        val post = c.facebookClient.reelStories(reel)
+                        if (post.items.isNotEmpty()) {
+                            queued += c.downloadCenter.enqueue(post, post.items.indices)
+                            accounts++
+                        }
+                    } catch (e: FbException.NeedsLogin) {
+                        throw e
+                    } catch (e: FbException) {
+                        _messages.tryEmit("${reel.username}: ${e.message}")
+                    }
+                }
+                _messages.tryEmit(
+                    if (queued == 0) "No había historias nuevas que bajar."
+                    else "${files(queued)} de $accounts ${if (accounts == 1) "cuenta" else "cuentas"} en camino al botín",
+                )
+                _state.update { it.copy(fbBulkSelected = emptySet()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FbException) {
+                if (e is FbException.NeedsLogin && c.facebook.isLoggedIn()) c.facebook.markExpired()
+                _messages.tryEmit(e.message ?: "Se cortó la descarga en lote")
+            } finally {
+                _state.update { it.copy(fbBulkText = null) }
+            }
+        }
+    }
+
+    private fun resetFbTray() {
+        fbTrayJob?.cancel()
+        fbBulkJob?.cancel()
+        fbTrayAttemptAt = 0
+        _state.update {
+            it.copy(fbTray = emptyList(), fbTrayLoading = false, fbTrayError = null, openingFbReel = null, fbBulkSelected = emptySet(), fbBulkText = null)
         }
     }
 
@@ -588,8 +683,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     fun removeFbAccount(id: String) {
         runFbAccountChange {
             val name = c.facebook.accounts.value.firstOrNull { it.id == id }?.label ?: "La cuenta"
+            val wasActive = id == c.facebook.activeId.value
+            if (wasActive) resetFbTray()
             c.removeFbAccount(id)
             _messages.tryEmit("$name se quitó de este móvil.")
+            if (wasActive && c.facebook.isLoggedIn()) loadFbTray(force = true)
         }
     }
 
@@ -651,22 +749,28 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Mira en GitHub si hay versión nueva, como mucho una vez al día salvo que se pida. */
     fun checkUpdates(force: Boolean = false) {
         if (!force && !c.prefs.updateCheck) return
+        if (_state.value.checkingUpdates) return
         val now = System.currentTimeMillis()
         if (!force && now - c.prefs.lastUpdateCheck < UPDATE_TTL_MS) return
         viewModelScope.launch {
-            val latest = c.updates.latest()
-            c.prefs.lastUpdateCheck = now
-            val newer = latest?.takeIf { UpdateChecker.isNewer(it.version, BuildConfig.VERSION_NAME) }
-            val visible = newer?.takeIf { force || it.version != c.prefs.dismissedVersion }
-            _state.update { it.copy(update = visible) }
-            if (force) {
-                _messages.tryEmit(
-                    when {
-                        latest == null -> "No pude consultar GitHub, o aún no hay versiones publicadas."
-                        newer == null -> "Tienes la última versión (${BuildConfig.VERSION_NAME.substringBefore('-')})."
-                        else -> "Hay una versión nueva: ${newer.version}"
-                    },
-                )
+            _state.update { it.copy(checkingUpdates = true) }
+            try {
+                val latest = c.updates.latest()
+                if (latest != null) c.prefs.lastUpdateCheck = now
+                val newer = latest?.takeIf { UpdateChecker.isNewer(it.version, BuildConfig.VERSION_NAME) }
+                val visible = newer?.takeIf { force || it.version != c.prefs.dismissedVersion }
+                _state.update { it.copy(update = visible) }
+                if (force) {
+                    _messages.tryEmit(
+                        when {
+                            latest == null -> "No pude consultar GitHub, o aún no hay versiones publicadas."
+                            newer == null -> "Tienes la última versión (${BuildConfig.VERSION_NAME.substringBefore('-')})."
+                            else -> "Hay una versión nueva: ${newer.version}"
+                        },
+                    )
+                }
+            } finally {
+                _state.update { it.copy(checkingUpdates = false) }
             }
         }
     }

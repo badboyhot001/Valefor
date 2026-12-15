@@ -53,8 +53,9 @@ class AppContainer(context: Context) {
     val updates = UpdateChecker(http, GITHUB_REPO)
     val whatsapp = WhatsAppStatuses(context, prefs)
     val facebook = FacebookSessionStore(prefs)
+    private val fbThrottle = Throttle { prefs.minDelaySec * 1000L }
     private val fbBridge = FacebookPageBridge(context.applicationContext, session.userAgent)
-    val facebookClient = FacebookClient(fbBridge, throttle, facebook)
+    val facebookClient = FacebookClient(fbBridge, fbThrottle, facebook)
 
     /** Valefor está a la vista (lo marca MainActivity). Si no, el final de una descarga se avisa por notificación. */
     @Volatile

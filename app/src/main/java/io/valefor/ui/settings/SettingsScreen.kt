@@ -42,7 +42,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import io.valefor.BuildConfig
 import io.valefor.ui.components.AccountRow
@@ -69,6 +76,7 @@ import io.valefor.ui.theme.Vf
 
 @Composable
 fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, onFacebook: () -> Unit = {}) {
+    val state by vm.state.collectAsStateWithLifecycle()
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
@@ -82,11 +90,20 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, o
     var historyLimit by remember { mutableIntStateOf(vm.prefs.historyLimit) }
     val diag by DiagLog.entries.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().valeforBackdrop(),
         containerColor = Color.Transparent,
         topBar = { VfTopBar("Ajustes", onBack) },
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(data, shape = RoundedCornerShape(12.dp), containerColor = Vf.Cave, contentColor = Vf.Text, actionColor = Vf.Jade)
+            }
+        },
     ) { pad ->
         removing?.let { a ->
             AlertDialog(
@@ -167,7 +184,7 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, o
             }
 
             VfCard {
-                SectionTitle("Facebook (en pruebas)")
+                SectionTitle("Facebook")
                 if (fbAccounts.isEmpty()) {
                     Text("Sin cuenta de Facebook vinculada.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
                     PrimaryButton("Entrar en Facebook", onClick = { vm.addFbAccount(onFacebook) }, modifier = Modifier.fillMaxWidth())
@@ -248,7 +265,6 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, o
 
             VfCard {
                 SectionTitle("Privacidad")
-                val context = LocalContext.current
                 SettingSwitch(
                     "Bloqueo con huella",
                     "Pide tu huella o el PIN del móvil para abrir Valefor. Útil ahora que guarda varias sesiones.",
@@ -270,7 +286,27 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, o
                     "Una vez al día mira en GitHub si hay una versión nueva de Valefor. Solo consulta la lista pública de versiones.",
                     initial = vm.prefs.updateCheck,
                 ) { vm.prefs.updateCheck = it }
-                GhostButton("Buscar ahora", onClick = { vm.checkUpdates(force = true) }, icon = VfIcons.Refresh, modifier = Modifier.fillMaxWidth())
+                state.update?.let { rel ->
+                    PrimaryButton(
+                        "Descargar v${rel.version}",
+                        onClick = {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(context, "No hay navegador para abrir el enlace", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        icon = VfIcons.Download,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                GhostButton(
+                    if (state.checkingUpdates) "Buscando…" else "Buscar ahora",
+                    onClick = { vm.checkUpdates(force = true) },
+                    icon = VfIcons.Refresh,
+                    enabled = !state.checkingUpdates,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             VfCard {

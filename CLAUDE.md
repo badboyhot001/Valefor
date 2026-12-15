@@ -33,8 +33,8 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   Vídeo en máxima calidad: `Dash.kt` elige del `video_dash_manifest` y se une imagen+audio con `MediaMuxer`.
   Fecha dentro del archivo (EXIF / `Mp4Dates.kt`), porque Android ignora `DATE_TAKEN` y lo recalcula del archivo.
 - `data/DownloadCenter.kt` + `DownloadService.kt`: cola de descargas de toda la app; sigue aunque salgas, con notificación.
-- `data/StoriesRepository.kt`: historias (bandeja + `media/info` por id). Destacadas: solo la vía clásica `reels_media`;
-  la web las da por consultas internas protegidas y **no se intenta saltar esa protección**.
+- `data/StoriesRepository.kt`: historias (bandeja + `media/info` por id) y destacadas (leídas del HTML SSR de
+  `instagram.com/stories/highlights/<id>/` vía `xdt_api__v1__feed__reels_media__connection`, con `reels_media` de respaldo).
 - `data/FeedRepository.kt`: perfil (las 12 publicaciones incrustadas en el HTML de `instagram.com/<usuario>/`; las rutas
   `feed/user`, `topsearch` y `web_profile_info` dan 404 desde 2026) y guardados (`/api/v1/feed/saved/posts/`).
 - `data/WhatsAppStatuses.kt`: estados de WhatsApp / Business. Solo lee la carpeta `.Statuses` que WhatsApp deja en el
@@ -43,12 +43,11 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 - `data/Updates.kt`: avisa de versiones nuevas leyendo las Releases públicas de GitHub (`badboyhot001/Valefor`).
 - `data/FacebookClient.kt`, `data/FacebookPageBridge.kt`, `data/FacebookParsers.kt`: **todo lo que depende de Facebook**.
   `FacebookPageBridge` abre la página real en un WebView oculto (con tu sesión) y lee su HTML ya cargado; a diferencia
-  de Instagram, no hace falta imitar llamadas internas porque el vídeo o la foto ya vienen dentro de esa misma página.
+  de Instagram, no hace falta imitar llamadas internas porque el vídeo, la foto o las historias ya vienen dentro de esa misma página.
   `FacebookParsers` saca de ahí el DASH (varios vídeos pueden convivir en una página; cada representación se identifica
-  por su `video_id` para no mezclar el audio de uno con el vídeo de otro) y tu nombre/foto propios (`/<tu-id>`, no
-  `/me/`, que redirige al muro genérico sin esos datos). Historias de Facebook: **no viables sin saltar su protección**
-  (la página carga vacía, con un token `dtsg`/`lsd` para consultas internas protegidas); descartadas, como las
-  destacadas de Instagram.
+  por su `video_id` para no mezclar el audio de uno con el vídeo de otro), las historias y su bandeja (en vista escritorio,
+  desde `unified_stories_with_notes` y `unified_stories_buckets` en `<script type="application/json">`, sin reproducirlas ni
+  marcarlas como vistas) y tu nombre/foto propios (`CurrentUserInitialData` + `viewer.actor.profile_picture`).
 - `data/FacebookSession.kt`, `data/FbAccounts.kt`: sesión y varias cuentas de Facebook, mismo patrón cifrado que
   Instagram. `data/FbLinks.kt`: enlaces de `facebook.com`/`fb.watch`. `data/CookieJar.kt`: guarda las cookies de la
   red que no es la activa al cambiar de cuenta, porque Android solo deja borrar todas las cookies de golpe.
@@ -64,4 +63,6 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 4. ✅ Fase 4 (inspirada en Rposty, 0.4.0): perfil de una cuenta, tus guardados y favoritos con novedades.
 5. ✅ Fase 5 (0.5.0): estados de WhatsApp / Business.
 6. ✅ Fase 6 (0.6.0): Facebook — varias cuentas, vídeos/reels/fotos (enlace o compartir), tu nombre y foto propios.
-   Pendiente: álbumes de varias fotos (solo baja la primera) e historias (descartadas, ver arriba).
+7. ✅ Fase 7 (0.7.0): historias de Facebook (enlaces, tira de historias en inicio y descarga en lote sin marcar como vistas),
+   nombre y foto fiables de cuentas de Facebook, destacadas de Instagram y aviso funcional de actualizaciones en Ajustes.
+   Pendiente: álbumes de Facebook de varias fotos (solo baja la primera).

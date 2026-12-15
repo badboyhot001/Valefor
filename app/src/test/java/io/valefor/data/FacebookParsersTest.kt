@@ -123,4 +123,143 @@ class FacebookParsersTest {
         assertEquals("Nombre De Prueba", name)
         assertEquals("https://scontent.fcdn.net/v/t1.6435-9/foto_grande_del_perfil.jpg?stp=dst-webp", pic)
     }
+
+    @Test
+    fun `perfil propio escritorio - saca nombre de CurrentUserInitialData y foto de viewer actor, ignorando titulo generico`() {
+        val desktopHtml = """
+        <html><head><title>(20+) Facebook</title></head><body>
+        <script type="application/json">{"define":[["CurrentUserInitialData",[],{"ACCOUNT_ID":"100001534197022","USER_ID":"100001534197022","NAME":"Rafael Coleman"},270]]}</script>
+        <script type="application/json">{"require":[["Relay",{"result":{"data":{"viewer":{"actor":{"id":"100001534197022","profile_picture":{"uri":"https:\/\/scontent.fcdn.net\/v\/t39.30808-1\/avatar_nuevo.jpg"}}}}}}]]}</script>
+        </body></html>
+        """.trimIndent()
+
+        val (name, pic) = FacebookParsers.parseOwnProfile(desktopHtml, "100001534197022")
+        assertEquals("Rafael Coleman", name)
+        assertEquals("https://scontent.fcdn.net/v/t39.30808-1/avatar_nuevo.jpg", pic)
+    }
+
+    @Test
+    fun `historias - extrae varias tarjetas de video DASH y foto desde script JSON de escritorio`() {
+        val dashXml = """<?xml version="1.0" encoding="UTF-8"?><MPD><Period><AdaptationSet contentType="video"><Representation bandwidth="500000" codecs="avc1.64001f" mimeType="video/mp4" width="720" height="1280"><BaseURL>https://video.fcdn.net/story_hd.mp4</BaseURL></Representation></AdaptationSet><AdaptationSet contentType="audio"><Representation bandwidth="64000" codecs="mp4a.40.5" mimeType="audio/mp4"><BaseURL>https://video.fcdn.net/story_aud.m4a</BaseURL></Representation></AdaptationSet></Period></MPD>"""
+        val escapedDash = dashXml.replace("\"", "\\\"").replace("<", "\\u003C").replace("/", "\\/")
+        val storyHtml = """
+        <html><head><title>Facebook</title></head><body>
+        <script type="application/json" data-sjs>{"require":[["Relay",{"data":{"me":{"unified_stories_buckets":{"edges":[{"node":{"id":"999","story_bucket_owner":{"name":"Resumen"},"unified_stories_with_notes":{"edges":[{"node":{"id":"summary_only"}}]}}}]}}}}]]}</script>
+        <script type="application/json" data-sjs>{"require":[["Relay",{"data":{"bucket":{
+          "id":"1675117869198367",
+          "story_bucket_owner":{"id":"100006462108405","name":"Marcelo Dominguez","profile_picture":{"uri":"https:\/\/scontent.fcdn.net\/avatar.jpg"}},
+          "unified_stories_with_notes":{"edges":[
+            {"node":{
+              "id":"UzpfSVNDOjExMQ==",
+              "creation_time":1700000100,
+              "story_card_info":{"story_card_id":"111","story_thumbnail":{"uri":"https:\/\/scontent.fcdn.net\/thumb1.jpg"}},
+              "attachments":[{"media":{
+                "__typename":"Video",
+                "width":1080,"height":1920,
+                "videoDeliveryResponseFragment":{"videoDeliveryResponseResult":{
+                  "dash_manifests":[{"manifest_xml":"$escapedDash"}],
+                  "progressive_urls":[
+                    {"progressive_url":"https:\/\/scontent.fcdn.net\/story_sd.mp4","metadata":{"quality":"SD"}},
+                    {"progressive_url":"https:\/\/scontent.fcdn.net\/story_hd_prog.mp4","metadata":{"quality":"HD"}}
+                  ]
+                }}
+              }}]
+            }},
+            {"node":{
+              "id":"UzpfSVNDOjIyMg==",
+              "creation_time":1700000200,
+              "story_card_info":{"story_card_id":"222","story_thumbnail":{"uri":"https:\/\/scontent.fcdn.net\/thumb2.jpg"}},
+              "attachments":[{"media":{
+                "__typename":"Photo",
+                "image":{"uri":"https:\/\/scontent.fcdn.net\/foto_historia.jpg","width":1080,"height":1920}
+              }}]
+            }}
+          ]}
+        }}}]]}</script>
+        </body></html>
+        """.trimIndent()
+
+        val url = "https://www.facebook.com/stories/1675117869198367/UzpfSVNDOjExMQ==/?view_single=1"
+        val ref = FbLinks.parseStory(url)
+        assertNotNull(ref)
+        assertEquals("1675117869198367", ref!!.bucketId)
+        assertEquals("UzpfSVNDOjExMQ==", ref.cardId)
+
+        val post = FacebookParsers.parse(storyHtml, url)
+        assertEquals(PostKind.Stories, post.kind)
+        assertEquals("Facebook", post.source)
+        assertEquals("1675117869198367", post.shortcode)
+        assertEquals("Marcelo Dominguez", post.owner)
+        assertEquals("https://scontent.fcdn.net/avatar.jpg", post.ownerPic)
+        assertEquals(2, post.items.size)
+
+        val vid = post.items[0]
+        assertTrue(vid.isVideo)
+        assertEquals("UzpfSVNDOjExMQ==", vid.id)
+        assertEquals("historia_111", vid.fileKey)
+        assertEquals(1700000100L, vid.takenAt)
+        assertEquals("https://scontent.fcdn.net/story_hd_prog.mp4", vid.url)
+        assertEquals("https://scontent.fcdn.net/thumb1.jpg", vid.thumbUrl)
+        assertTrue(!vid.requiresDash)
+        val pick = Dash.best(vid.dash!!, 0)
+        assertNotNull(pick)
+        assertEquals("https://video.fcdn.net/story_hd.mp4", pick!!.video.url)
+        assertEquals("https://video.fcdn.net/story_aud.m4a", pick.audio!!.url)
+
+        val photo = post.items[1]
+        assertTrue(!photo.isVideo)
+        assertEquals("UzpfSVNDOjIyMg==", photo.id)
+        assertEquals("historia_222", photo.fileKey)
+        assertEquals("https://scontent.fcdn.net/foto_historia.jpg", photo.url)
+        assertEquals(1080, photo.width)
+        assertEquals(1920, photo.height)
+    }
+
+    @Test
+    fun `bandeja de historias de Facebook - filtra vacios y marca vistas`() {
+        val trayHtml = """
+        <html><body>
+        <script type="application/json" data-sjs>{"data":{"me":{"unified_stories_buckets":{"edges":[
+          {"node":{
+            "id":"100",
+            "story_bucket_owner":{"id":"1","name":"Mi Cuenta"},
+            "unified_stories_with_notes":{"edges":[]}
+          }},
+          {"node":{
+            "id":"200",
+            "story_bucket_owner":{"id":"2","name":"Ana Lopez","placeholder_picture":{"uri":"https:\/\/scontent.fcdn.net\/ana_ph.jpg"}},
+            "owner":{"profile_picture":{"uri":"https:\/\/scontent.fcdn.net\/ana.jpg"}},
+            "unified_stories_with_notes":{"edges":[
+              {"node":{"id":"cardA","creation_time":1000,"story_card_seen_state":{"is_seen_by_viewer":true}}},
+              {"node":{"id":"cardB","creation_time":2000,"story_card_seen_state":{"is_seen_by_viewer":false}}}
+            ]}
+          }},
+          {"node":{
+            "id":"300",
+            "story_bucket_owner":{"id":"3","name":"Luis Perez"},
+            "owner":{"profile_picture":{"uri":"https:\/\/scontent.fcdn.net\/luis.jpg"}},
+            "unified_stories_with_notes":{"edges":[
+              {"node":{"id":"cardC","creation_time":1500,"story_card_seen_state":{"is_seen_by_viewer":true}}}
+            ]}
+          }}
+        ]}}}}</script>
+        </body></html>
+        """.trimIndent()
+
+        val reels = FacebookParsers.parseStoryTray(trayHtml)
+        assertEquals(2, reels.size)
+
+        assertEquals("200", reels[0].userId)
+        assertEquals("Ana Lopez", reels[0].username)
+        assertEquals("https://scontent.fcdn.net/ana.jpg", reels[0].picUrl)
+        assertEquals(2, reels[0].count)
+        assertEquals(2000L, reels[0].latestAt)
+        assertTrue(!reels[0].seen)
+        assertEquals(listOf("cardA", "cardB"), reels[0].mediaIds)
+
+        assertEquals("300", reels[1].userId)
+        assertEquals("Luis Perez", reels[1].username)
+        assertEquals(1, reels[1].count)
+        assertTrue(reels[1].seen)
+    }
 }

@@ -187,8 +187,17 @@ private enum class Screen { Home, Login, Settings, Browse, Status, Facebook }
 private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     BackHandler(enabled = screen != Screen.Home) {
-        if (screen == Screen.Login) vm.onLoginClosed()
-        screen = Screen.Home
+        when (screen) {
+            Screen.Login -> {
+                vm.onLoginClosed()
+                screen = Screen.Home
+            }
+            Screen.Facebook -> {
+                vm.onFacebookLoginClosed()
+                screen = Screen.Settings
+            }
+            else -> screen = Screen.Home
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
     // @usuario, enlaces de perfil, creadores del botín y favoritos abren el perfil.
@@ -256,7 +265,7 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
                 vm.onFacebookLoginClosed()
                 screen = Screen.Settings
             },
-            title = "Facebook (pruebas)",
+            title = "Facebook",
             site = "Facebook",
             startUrl = if (FacebookSession.isLoggedIn()) FacebookSession.BASE else FacebookSession.LOGIN_URL,
         )

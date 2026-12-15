@@ -161,6 +161,34 @@ class MediaParsersTest {
     }
 
     @Test
+    fun `destacada desde HTML SSR de Instagram`() {
+        val html = """
+        <html><body><script type="application/json">{"data":{"xdt_api__v1__feed__reels_media__connection":{"edges":[{"node":{
+          "id":"highlight:17974234463593341",
+          "title":"Entreno",
+          "user":{"pk":"3993271748","username":"mi40_gym","profile_pic_url":"https://cdn/avatar.jpg"},
+          "items":[
+            {"pk":"3160768695153124861","taken_at":1691013009,"media_type":1,
+             "image_versions2":{"candidates":[{"url":"https://cdn/h1.jpg","width":1080,"height":1920}]}},
+            {"pk":"3160768695153124862","taken_at":1691013100,"media_type":2,
+             "image_versions2":{"candidates":[{"url":"https://cdn/h2.jpg","width":720,"height":1280}]},
+             "video_versions":[{"url":"https://cdn/h2.mp4","width":720,"height":1280}]}
+          ]
+        }}]}}}</script></body></html>
+        """.trimIndent()
+        val node = ProfileParser.highlightReel(html, "highlight:17974234463593341")!!
+        val post = MediaParsers.storyReel(node, PostKind.Highlight, "sesión")
+        assertEquals(PostKind.Highlight, post.kind)
+        assertEquals("mi40_gym", post.owner)
+        assertEquals("https://cdn/avatar.jpg", post.ownerPic)
+        assertEquals("Entreno", post.caption)
+        assertEquals(2, post.items.size)
+        assertFalse(post.items[0].isVideo)
+        assertTrue(post.items[1].isVideo)
+        assertTrue(post.items[0].fileKey!!.startsWith("destacada_"))
+    }
+
+    @Test
     fun `destacada en formato lista y sin historias`() {
         val highlight = JSONObject(
             """{"reels_media":[{"id":"highlight:9","title":"Viajes","user":{"username":"yo"},"items":[]}]}""",

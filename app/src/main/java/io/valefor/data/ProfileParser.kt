@@ -32,6 +32,7 @@ object ProfileParser {
     }
 
     private const val TIMELINE = "\"xdt_api__v1__feed__user_timeline_graphql_connection\":"
+    private const val REELS_MEDIA_CONN = "\"xdt_api__v1__feed__reels_media__connection\":"
 
     /**
      * Las publicaciones que trae incrustadas la página de un perfil (instagram.com/<usuario>/): las 12 más
@@ -44,6 +45,30 @@ object ProfileParser {
         if (start < 0) return null
         val end = matchingBrace(html, start) ?: return null
         return runCatching { JSONObject(html.substring(start, end + 1)) }.getOrNull()
+    }
+
+    /**
+     * Destacada incrustada en la página `instagram.com/stories/highlights/<id>/`
+     * (`xdt_api__v1__feed__reels_media__connection`). Devuelve el `node` con `id`, `title`, `user` e `items`.
+     */
+    fun highlightReel(html: String, reelId: String): JSONObject? {
+        var at = html.indexOf(REELS_MEDIA_CONN)
+        var fallback: JSONObject? = null
+        while (at >= 0) {
+            val start = html.indexOf('{', at + REELS_MEDIA_CONN.length)
+            if (start >= 0) {
+                matchingBrace(html, start)?.let { end ->
+                    val conn = runCatching { JSONObject(html.substring(start, end + 1)) }.getOrNull()
+                    val nodes = conn?.optJSONArray("edges")?.objects().orEmpty().mapNotNull { it.optJSONObject("node") }
+                    nodes.firstOrNull { it.str("id") == reelId && (it.optJSONArray("items")?.length() ?: 0) > 0 }?.let { return it }
+                    if (fallback == null) {
+                        fallback = nodes.firstOrNull { (it.optJSONArray("items")?.length() ?: 0) > 0 }
+                    }
+                }
+            }
+            at = html.indexOf(REELS_MEDIA_CONN, at + REELS_MEDIA_CONN.length)
+        }
+        return fallback
     }
 
     /** Datos de la cuenta [username] en la página de su perfil (aunque no tenga publicaciones visibles). */
