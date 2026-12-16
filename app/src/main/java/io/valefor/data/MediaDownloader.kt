@@ -288,6 +288,37 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
     }
 
     /**
+     * Guarda un archivo temporal (p. ej. una historia capturada desde Telegram Web) en `DCIM/Valefor/<subdir>`,
+     * con fecha EXIF/MP4 estampada. Si ya existía con el mismo nombre, no lo duplica.
+     */
+    suspend fun saveFile(source: File, name: String, mime: String, isVideo: Boolean, subdir: String, takenAt: Long): SavedFile =
+        withContext(Dispatchers.IO) {
+            val collection = if (isVideo) VIDEOS else IMAGES
+            val dir = "$DIR$subdir/"
+            findExisting(collection, dir, name)?.let { return@withContext SavedFile(it, name, mime, existed = true) }
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, dir)
+                put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values) ?: throw IOException("No se pudo crear el archivo en la galería")
+            try {
+                val out = resolver.openOutputStream(uri, "wt") ?: throw IOException("No se pudo escribir el archivo")
+                FileInputStream(source).use { i -> out.use { o -> i.copyTo(o, 64 * 1024) } }
+                val ext = name.substringAfterLast('.', "").lowercase().let { if (it == "jpeg") "jpg" else it }
+                stampDate(uri, isVideo, ext, takenAt)
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                SavedFile(uri, name, mime, existed = false)
+            } catch (e: Throwable) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+
+    /**
      * Copia un archivo del móvil (un estado de WhatsApp) a DCIM/Valefor/<subdir>, con [takenAt] como fecha.
      * Si ya estaba, no lo repite.
      */

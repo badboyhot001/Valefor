@@ -5,8 +5,8 @@
 **Responde SIEMPRE en español**: todos los mensajes al usuario, resúmenes, preguntas, avisos y descripciones de
 comandos, sin excepción y sin mezclar inglés. Solo el código, los nombres técnicos y los identificadores van en inglés.
 
-App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram, Facebook y X (antes Twitter) con
-la sesión del propio usuario. Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
+App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram, Facebook, X (antes Twitter),
+WhatsApp y Telegram con la sesión del propio usuario. Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
 
 ## Compilar
 
@@ -40,6 +40,10 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   `feed/user`, `topsearch` y `web_profile_info` dan 404 desde 2026) y guardados (`/api/v1/feed/saved/posts/`).
 - `data/WhatsAppStatuses.kt`: estados de WhatsApp / Business. Solo lee la carpeta `.Statuses` que WhatsApp deja en el
   móvil (permiso SAF que el usuario concede una vez); sin internet. Se copian a `DCIM/Valefor/WhatsApp`.
+- `data/TelegramStories.kt` + `ui/telegram/`: estados (historias) de Telegram vía visor integrado de Telegram Web K
+  (`web.telegram.org/k/`). Al abrir una historia (foto o vídeo, respetando historias protegidas `no-forwards`), captura
+  el medio en bloques y lo guarda en `DCIM/Valefor/Telegram`. `CookieJar` limpia `WebStorage` por origen para no borrar
+  nunca la sesión de Telegram Web al cambiar de cuenta en Instagram, Facebook o X.
 - `data/Favorites.kt`: cuentas con estrella y aviso de publicaciones nuevas (se guardan en `Prefs`).
 - `data/Updates.kt`: avisa de versiones nuevas leyendo las Releases públicas de GitHub (`badboyhot001/Valefor`).
 - `data/FacebookClient.kt`, `data/FacebookPageBridge.kt`, `data/FacebookParsers.kt`: **todo lo que depende de Facebook**.
@@ -77,3 +81,5 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 8. ✅ Fase 8 (0.8.0–0.8.1): módulo completo de X (Twitter) con vía pública sin sesión y sesión opcional multicuenta cifrada
    (fotos originales `name=orig`, GIFs y vídeos 1080p por MP4/HLS fMP4, incluidos posts +18 y cuentas privadas),
    tarjetas de cuenta de Facebook y X en inicio, cabecera «Centro de descargas» y álbumes/publicaciones multi-foto de Facebook.
+9. ✅ Fase 9 (0.9.0): estados (historias) de Telegram mediante visor integrado de Telegram Web con captura a `DCIM/Valefor/Telegram`
+   y aislamiento de `WebStorage` por origen en `CookieJar`.

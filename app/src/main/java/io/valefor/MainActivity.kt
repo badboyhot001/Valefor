@@ -56,12 +56,15 @@ import io.valefor.ui.status.StatusScreen
 import io.valefor.data.FacebookSession
 import io.valefor.data.XSession
 import io.valefor.ui.status.StatusViewModel
+import io.valefor.ui.telegram.TelegramScreen
+import io.valefor.ui.telegram.TelegramViewModel
 import io.valefor.ui.theme.ValeforTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: HomeViewModel by viewModels { HomeViewModel.Factory }
     private val browse: BrowseViewModel by viewModels { BrowseViewModel.Factory }
     private val statuses: StatusViewModel by viewModels { StatusViewModel.Factory }
+    private val telegram: TelegramViewModel by viewModels { TelegramViewModel.Factory }
     private val container get() = (application as ValeforApp).container
 
     /** Bloqueo con huella: la app queda tapada hasta desbloquear. */
@@ -81,7 +84,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             ValeforTheme {
-                if (locked) LockScreen(onUnlock = ::promptUnlock) else ValeforRoot(vm, browse, statuses)
+                if (locked) LockScreen(onUnlock = ::promptUnlock) else ValeforRoot(vm, browse, statuses, telegram)
             }
         }
         // La primera vez que se descarga algo, pedir permiso para enseñar el progreso en notificaciones (Android 13+).
@@ -182,10 +185,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Home, Login, Settings, Browse, Status, Facebook, X }
+private enum class Screen { Home, Login, Settings, Browse, Status, Telegram, Facebook, X }
 
 @Composable
-private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel) {
+private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel, telegram: TelegramViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     var fbReturn by rememberSaveable { mutableStateOf(Screen.Home) }
     var xReturn by rememberSaveable { mutableStateOf(Screen.Home) }
@@ -235,8 +238,10 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
                 screen = Screen.Browse
             },
             onStatuses = { screen = Screen.Status },
+            onTelegram = { screen = Screen.Telegram },
         )
         Screen.Status -> StatusScreen(statuses, onBack = { screen = Screen.Home })
+        Screen.Telegram -> TelegramScreen(telegram, onBack = { screen = Screen.Home })
         Screen.Browse -> BrowseScreen(
             browse,
             hasStories = vm::hasStories,

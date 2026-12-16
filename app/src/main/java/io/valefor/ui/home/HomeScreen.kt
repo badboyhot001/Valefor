@@ -111,6 +111,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onSaved: () -> Unit,
     onStatuses: () -> Unit,
+    onTelegram: () -> Unit,
 ) {
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
@@ -249,6 +250,7 @@ fun HomeScreen(
             item(key = "summon") { SummonCard(state, vm) }
             state.post?.let { post -> item(key = "post") { ResultCard(post, state, vm) } }
             item(key = "whatsapp") { StatusEntry(onStatuses) }
+            item(key = "telegram") { TelegramEntry(onTelegram) }
             item(key = "loot-title") {
                 LootHeader(grouped = grouped, showToggle = history.isNotEmpty()) {
                     grouped = it
@@ -1233,12 +1235,12 @@ private fun isInstagramOwner(owner: String) = igOwnerRegex.matches(owner)
 
 private fun isInstagramHistoryOwner(owner: String, entries: List<HistoryEntry>): Boolean {
     val src = entries.firstOrNull()?.source
-    if (src == "Facebook" || src == "X" || src == "WhatsApp") return false
+    if (src == "Facebook" || src == "X" || src == "WhatsApp" || src == "Telegram") return false
     return isInstagramOwner(owner)
 }
 
 private fun ownerLabel(owner: String, source: String? = null): String = when (source) {
-    "Facebook", "WhatsApp" -> owner
+    "Facebook", "WhatsApp", "Telegram" -> owner
     "X" -> "@$owner"
     else -> if (isInstagramOwner(owner)) "@$owner" else owner
 }
@@ -1262,6 +1264,30 @@ private fun StatusEntry(onOpen: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("Estados de WhatsApp", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
             Text("Guarda los que ya viste, sin internet", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+        }
+        Text("Abrir", style = MaterialTheme.typography.labelLarge, color = Vf.Jade)
+    }
+}
+
+/** Acceso a los estados (historias) de Telegram a través de Telegram Web. */
+@Composable
+private fun TelegramEntry(onOpen: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Vf.Lair)
+            .border(1.dp, Vf.Border, shape)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(VfIcons.Status, contentDescription = null, tint = Vf.Cyan, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Estados de Telegram", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
+            Text("Abre historias en Telegram Web y guárdalas aquí", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
         }
         Text("Abrir", style = MaterialTheme.typography.labelLarge, color = Vf.Jade)
     }
