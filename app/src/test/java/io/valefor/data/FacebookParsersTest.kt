@@ -262,4 +262,45 @@ class FacebookParsersTest {
         assertEquals(1, reels[1].count)
         assertTrue(reels[1].seen)
     }
+
+    @Test
+    fun `album de varias fotos de Facebook - extrae todas las fotos, autor y texto ignorando anuncios`() {
+        val url = "https://www.facebook.com/monchi.alonso/posts/pfbid0jo2sxar7PYTUQHomz?rdid=xyz"
+        assertTrue(FbLinks.prefersDesktop("https://www.facebook.com/share/p/1FffJSZQpE/"))
+        assertTrue(FbLinks.prefersDesktop(url))
+        assertTrue(!FbLinks.prefersDesktop("https://www.facebook.com/reel/123456789/"))
+        assertEquals("pfbid0jo2sxar7PYTUQHomz", FbLinks.postToken(url))
+
+        val albumHtml = """
+        <html><head><title>Facebook</title></head><body>
+        <script type="application/json">{"rhc_ad":{"attachments":[{"all_subattachments":{"nodes":[{"media":{"__typename":"Photo","viewer_image":{"uri":"https:\/\/scontent.fcdn.net\/anuncio.jpg"}}}]}}]}}</script>
+        <script type="application/json">{"data":{"node":{
+          "post_id":"29723184273980122",
+          "creation_time":1795925580,
+          "feedback":{"owning_profile":{"name":"Monchi Negro Alonso","id":"100001458246747"}},
+          "comet_sections":{"content":{"story":{"comet_sections":{"message":{"story":{"message":{"text":"Los años pasan"}}}}}}},
+          "attachments":[{
+            "styles":{"attachment":{
+              "url":"https:\/\/www.facebook.com\/monchi.alonso\/posts\/pfbid0jo2sxar7PYTUQHomz",
+              "all_subattachments":{"count":2,"nodes":[
+                {"media":{"__typename":"Photo","id":"111","viewer_image":{"uri":"https:\/\/scontent.fcdn.net\/foto1.webp?stp=dst-jpg_tt6","width":1440,"height":1440}}},
+                {"media":{"__typename":"Photo","id":"222","viewer_image":{"uri":"https:\/\/scontent.fcdn.net\/foto2.webp?stp=dst-jpg_tt6","width":1440,"height":1440}}}
+              ]}
+            }}
+          }]
+        }}}</script>
+        </body></html>
+        """.trimIndent()
+
+        val post = FacebookParsers.parse(albumHtml, url)
+        assertEquals("Facebook", post.source)
+        assertEquals("29723184273980122", post.shortcode)
+        assertEquals("Monchi Negro Alonso", post.owner)
+        assertEquals("Los años pasan", post.caption)
+        assertEquals(1795925580L, post.takenAt)
+        assertEquals(2, post.items.size)
+        assertEquals("https://scontent.fcdn.net/foto1.webp?stp=dst-jpg_tt6", post.items[0].url)
+        assertEquals("https://scontent.fcdn.net/foto2.webp?stp=dst-jpg_tt6", post.items[1].url)
+        assertEquals(1440, post.items[0].width)
+    }
 }

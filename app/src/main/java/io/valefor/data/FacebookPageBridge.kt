@@ -84,13 +84,22 @@ class FacebookPageBridge(private val context: Context, private val userAgent: St
 
     /** Navega a [url] y devuelve la dirección final (tras redirecciones) y el HTML ya cargado. */
     suspend fun load(url: String, forceDesktop: Boolean = false): Page = mutex.withLock {
-        val wantDesktop = forceDesktop || FbLinks.parseStory(url) != null
+        val wantDesktop = forceDesktop || FbLinks.prefersDesktop(url)
         val first = loadOnce(url, desktop = wantDesktop)
-        // Un enlace /share/... puede redirigir a /stories/...: si ocurrió con vista móvil, se reabre en escritorio.
-        if (!wantDesktop && FbLinks.parseStory(first.finalUrl) != null) {
-            return@withLock loadOnce(first.finalUrl, desktop = true)
+        // Un enlace /share/... abierto en vista móvil puede redirigir a /stories/, a un álbum o a la portada vacía:
+        // en ese caso se reabre en vista de escritorio, que sí resuelve el contenido completo.
+        val fellBackHome = isBareHome(first.finalUrl) && !isBareHome(url)
+        if (!wantDesktop && (FbLinks.prefersDesktop(first.finalUrl) || fellBackHome)) {
+            val retryUrl = if (fellBackHome) url else first.finalUrl
+            return@withLock loadOnce(retryUrl, desktop = true)
         }
         first
+    }
+
+    private fun isBareHome(u: String): Boolean {
+        val clean = u.substringBefore('?').trimEnd('/')
+        return clean.equals("https://www.facebook.com", ignoreCase = true) ||
+            clean.equals("https://m.facebook.com", ignoreCase = true)
     }
 
     private suspend fun loadOnce(url: String, desktop: Boolean): Page {

@@ -46,9 +46,10 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   `FacebookPageBridge` abre la página real en un WebView oculto (con tu sesión) y lee su HTML ya cargado; a diferencia
   de Instagram, no hace falta imitar llamadas internas porque el vídeo, la foto o las historias ya vienen dentro de esa misma página.
   `FacebookParsers` saca de ahí el DASH (varios vídeos pueden convivir en una página; cada representación se identifica
-  por su `video_id` para no mezclar el audio de uno con el vídeo de otro), las historias y su bandeja (en vista escritorio,
-  desde `unified_stories_with_notes` y `unified_stories_buckets` en `<script type="application/json">`, sin reproducirlas ni
-  marcarlas como vistas) y tu nombre/foto propios (`CurrentUserInitialData` + `viewer.actor.profile_picture`).
+  por su `video_id` para no mezclar el audio de uno con el vídeo de otro), álbumes y publicaciones multi-foto/vídeo
+  (en vista escritorio, desde `all_subattachments`/`subattachments` emparejando por `pfbid`/`post_id`), las historias y su
+  bandeja (en vista escritorio, desde `unified_stories_with_notes` y `unified_stories_buckets` en `<script type="application/json">`,
+  sin reproducirlas ni marcarlas como vistas) y tu nombre/foto propios (`CurrentUserInitialData` + `viewer.actor.profile_picture`).
 - `data/FacebookSession.kt`, `data/FbAccounts.kt`: sesión y varias cuentas de Facebook, mismo patrón cifrado que
   Instagram. `data/FbLinks.kt`: enlaces de `facebook.com`/`fb.watch`.
 - `data/XClient.kt`, `data/XPageBridge.kt`, `data/XParsers.kt`: **todo lo que depende de X (Twitter)**.
@@ -73,7 +74,6 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 6. ✅ Fase 6 (0.6.0): Facebook — varias cuentas, vídeos/reels/fotos (enlace o compartir), tu nombre y foto propios.
 7. ✅ Fase 7 (0.7.0): historias de Facebook (enlaces, tira de historias en inicio y descarga en lote sin marcar como vistas),
    nombre y foto fiables de cuentas de Facebook, destacadas de Instagram y aviso funcional de actualizaciones en Ajustes.
-8. ✅ Fase 8 (0.8.0): módulo completo de X (Twitter) con vía pública sin sesión y sesión opcional multicuenta cifrada
+8. ✅ Fase 8 (0.8.0–0.8.1): módulo completo de X (Twitter) con vía pública sin sesión y sesión opcional multicuenta cifrada
    (fotos originales `name=orig`, GIFs y vídeos 1080p por MP4/HLS fMP4, incluidos posts +18 y cuentas privadas),
-   tarjetas de cuenta de Facebook y X en inicio, y cabecera «Centro de descargas».
-   Pendiente: álbumes de Facebook de varias fotos (solo baja la primera).
+   tarjetas de cuenta de Facebook y X en inicio, cabecera «Centro de descargas» y álbumes/publicaciones multi-foto de Facebook.

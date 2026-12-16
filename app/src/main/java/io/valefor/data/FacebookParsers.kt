@@ -159,6 +159,9 @@ object FacebookParsers {
         val description = firstGroup(ogDesc, html)?.let(::decode)?.trim()
         val image = firstGroup(ogImage, html)?.let(::decode)
 
+        // Álbumes y publicaciones multi-foto (o foto única en vista escritorio): vienen en <script type="application/json">.
+        parseAlbum(rawHtml, finalUrl, title, description)?.let { return it }
+
         val matches = baseUrl.findAll(html).toList()
         val allReps = matches.mapIndexedNotNull { i, m ->
             // Cada ventana va del final del "base_url" anterior al principio del siguiente: así nunca se
@@ -264,6 +267,175 @@ object FacebookParsers {
                 for (i in 0 until value.length()) collectBucketEdges(value.opt(i), out)
             }
         }
+    }
+
+    private data class AlbumCandidate(
+        val postId: String?,
+        val owner: String?,
+        val ownerPic: String?,
+        val caption: String?,
+        val takenAt: Long,
+        val items: List<MediaItem>,
+        val matched: Boolean,
+    )
+
+    /**
+     * Álbumes y publicaciones de varias fotos (o foto única en vista escritorio) de Facebook:
+     * busca en `<script type="application/json">` los `all_subattachments` / `subattachments` del post
+     * que coincida con la URL (descartando anuncios y publicaciones sugeridas).
+     */
+    private fun parseAlbum(rawHtml: String, finalUrl: String, ogTitle: String?, ogDesc: String?): IgPost? {
+        val token = FbLinks.postToken(finalUrl)
+        val candidates = mutableListOf<AlbumCandidate>()
+        for (m in jsonScript.findAll(rawHtml)) {
+            val body = m.groupValues[1]
+            if ("all_subattachments" !in body && "subattachments" !in body && "viewer_image" !in body && "photo_image" !in body) continue
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            collectAlbumCandidates(root, token, candidates)
+        }
+        if (candidates.isEmpty()) return null
+
+        val best = candidates.filter { it.matched }.maxByOrNull { it.items.size }
+            ?: candidates.filter { it.items.size >= 2 }.maxByOrNull { it.items.size }
+            ?: return null
+
+        val owner = best.owner?.takeIf { it.isNotBlank() }
+            ?: ogTitle?.takeIf { it.isNotBlank() && !genericFbTitle.matches(it) }
+            ?: "Facebook"
+        val caption = best.caption?.takeIf { it.isNotBlank() && it != owner }
+            ?: ogDesc?.takeIf { it.isNotBlank() && it != owner }
+
+        return IgPost(
+            shortcode = best.postId ?: token ?: idInUrl.find(finalUrl)?.groupValues?.get(1) ?: System.currentTimeMillis().toString(),
+            owner = owner,
+            ownerPic = best.ownerPic,
+            caption = caption,
+            takenAt = best.takenAt,
+            items = best.items.mapIndexed { i, it -> it.copy(index = i, takenAt = best.takenAt) },
+            source = "Facebook",
+        )
+    }
+
+    private fun collectAlbumCandidates(value: Any?, token: String?, out: MutableList<AlbumCandidate>) {
+        when (value) {
+            is JSONObject -> {
+                if (value.has("rhc_ad") || (!value.isNull("sponsored_data") && value.opt("sponsored_data") != null)) {
+                    return
+                }
+                val atts = value.optJSONArray("attachments")?.objects()
+                if (!atts.isNullOrEmpty()) {
+                    extractAlbumFromStory(value, atts, token)?.let { out += it }
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    collectAlbumCandidates(value.opt(keys.next()), token, out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until value.length()) collectAlbumCandidates(value.opt(i), token, out)
+            }
+        }
+    }
+
+    private fun extractAlbumFromStory(story: JSONObject, atts: List<JSONObject>, token: String?): AlbumCandidate? {
+        val postId = story.str("post_id")
+        val storyUrl = story.str("url")
+        val takenAt = story.optLong("creation_time")
+        var matched = token != null && (postId == token || storyUrl?.contains(token) == true)
+        val seenKeys = mutableSetOf<String>()
+        val items = mutableListOf<MediaItem>()
+
+        for (att in atts) {
+            val inner = att.optJSONObject("styles")?.optJSONObject("attachment") ?: att
+            val attUrl = inner.str("url") ?: att.str("url")
+            if (token != null && attUrl?.contains(token) == true) matched = true
+
+            val subNodes = (inner.optJSONObject("all_subattachments") ?: inner.optJSONObject("subattachments")
+                ?: att.optJSONObject("all_subattachments") ?: att.optJSONObject("subattachments"))
+                ?.optJSONArray("nodes")?.objects().orEmpty()
+
+            if (subNodes.isNotEmpty()) {
+                for (n in subNodes) {
+                    if (!n.isNull("ad_creative_image") && n.opt("ad_creative_image") != null) continue
+                    val nodeUrl = n.str("url")
+                    val media = n.optJSONObject("media") ?: continue
+                    val mid = media.str("id")
+                    if (token != null && (mid == token || nodeUrl?.contains(token) == true)) matched = true
+                    val item = albumMediaItem(media, items.size, takenAt) ?: continue
+                    val dedupKey = mid ?: item.url.substringBefore('?')
+                    if (seenKeys.add(dedupKey)) items += item
+                }
+            } else {
+                // Publicación de una sola foto (p. ej. /share/p/...) en vista escritorio.
+                val media = inner.optJSONObject("media") ?: att.optJSONObject("media")
+                if (media != null) {
+                    val mid = media.str("id")
+                    if (token != null && mid == token) matched = true
+                    if (matched) {
+                        val item = albumMediaItem(media, items.size, takenAt)
+                        if (item != null && seenKeys.add(mid ?: item.url.substringBefore('?'))) {
+                            items += item
+                        }
+                    }
+                }
+            }
+        }
+
+        if (items.isEmpty()) return null
+        if (!matched && items.size < 2) return null
+
+        val actor = story.optJSONArray("actors")?.optJSONObject(0)
+        val owningProfile = story.optJSONObject("feedback")?.optJSONObject("owning_profile")
+        val owner = actor?.str("name") ?: owningProfile?.str("name")
+        val ownerPic = actor?.optJSONObject("profile_picture")?.str("uri")
+        val caption = findStoryMessage(story)
+        return AlbumCandidate(postId, owner, ownerPic, caption, takenAt, items, matched)
+    }
+
+    private fun albumMediaItem(media: JSONObject, index: Int, takenAt: Long): MediaItem? {
+        val type = media.str("__typename")
+        val vdr = media.optJSONObject("videoDeliveryResponseFragment")?.optJSONObject("videoDeliveryResponseResult")
+        if (type == "Video" || vdr != null || media.str("dash_manifest") != null || media.str("playable_url") != null) {
+            return storyMediaItem(media, index, media.str("id"), null, takenAt, null)?.copy(fileKey = null)
+        }
+        val img = media.optJSONObject("viewer_image")
+            ?: media.optJSONObject("photo_image")
+            ?: media.optJSONObject("image")
+        val uri = img?.str("uri") ?: return null
+        return MediaItem(
+            index = index,
+            isVideo = false,
+            url = uri,
+            thumbUrl = media.optJSONObject("image")?.str("uri") ?: uri,
+            width = img.optInt("width"),
+            height = img.optInt("height"),
+            id = media.str("id"),
+            takenAt = takenAt,
+        )
+    }
+
+    private fun findStoryMessage(story: JSONObject): String? {
+        story.optJSONObject("message")?.str("text")?.let { return it }
+        val sections = story.optJSONObject("comet_sections") ?: return null
+        return findMessageText(sections)
+    }
+
+    private fun findMessageText(value: Any?): String? {
+        when (value) {
+            is JSONObject -> {
+                value.optJSONObject("message")?.str("text")?.let { return it }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k == "comments" || k == "feedback") continue
+                    findMessageText(value.opt(k))?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until value.length()) findMessageText(value.opt(i))?.let { return it }
+            }
+        }
+        return null
     }
 
     /**

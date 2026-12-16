@@ -372,6 +372,8 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
 
     private fun imageExt(url: String): String {
         val uri = Uri.parse(url)
+        val stp = uri.getQueryParameter("stp")?.lowercase().orEmpty()
+        if ("dst-jpg" in stp) return "jpg"
         val ext = uri.getQueryParameter("format")?.lowercase()?.takeIf { it.isNotBlank() }
             ?: uri.path?.substringAfterLast('.', "")?.lowercase()
         return when (ext) {
