@@ -39,7 +39,7 @@ object MediaParsers {
         val thumb = images.filter { it.width >= 320 }.minByOrNull { it.width } ?: bestImage
         val video = candidates(n.optJSONArray("video_versions"), "url", "width", "height").maxByOrNull { it.area }
         val isVideo = n.optInt("media_type") == 2 || video != null
-        val id = n.str("pk")
+        val id = n.str("pk") ?: n.str("id")?.substringBefore('_')
         val takenAt = n.optLong("taken_at")
         return when {
             isVideo && video != null ->
@@ -99,6 +99,7 @@ object MediaParsers {
                 count = r.optInt("media_count"),
                 // Los ids no caben en un double: se leen como texto/Long, nunca como número de coma flotante.
                 mediaIds = digitIds(ids),
+                fullName = user.str("full_name"),
             )
         }.sortedWith(compareBy<StoryReel> { it.seen }.thenByDescending { it.latestAt })
 
@@ -154,6 +155,28 @@ object MediaParsers {
             source = source,
             kind = kind,
             ownerId = ownerId,
+        )
+    }
+
+    /** Añade una historia suelta a un lote ya cargado si aún no estaba (deduplica por pk y reordena por fecha). */
+    fun mergeStoryItem(post: IgPost, itemJson: JSONObject): IgPost {
+        val extra = apiNode(itemJson) ?: return post
+        val extraId = extra.id
+        if (extraId != null && post.items.any { it.id == extraId }) return post
+        val prefix = if (post.kind == PostKind.Highlight) "destacada" else "historia"
+        val merged = (post.items + extra)
+            .sortedBy { it.takenAt }
+            .mapIndexed { i, m -> m.copy(index = i, fileKey = "${prefix}_${stamp(m.takenAt)}_${m.id ?: i}") }
+        val user = itemJson.optJSONObject("user")
+        val owner = if (post.owner == "instagram") user?.str("username") ?: post.owner else post.owner
+        val ownerPic = post.ownerPic ?: user?.str("profile_pic_url")
+        val ownerId = post.ownerId ?: user?.str("pk") ?: user?.str("pk_id")
+        return post.copy(
+            owner = owner,
+            ownerPic = ownerPic,
+            ownerId = ownerId,
+            takenAt = merged.maxOfOrNull { it.takenAt } ?: post.takenAt,
+            items = merged,
         )
     }
 

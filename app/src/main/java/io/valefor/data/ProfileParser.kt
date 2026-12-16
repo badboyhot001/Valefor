@@ -33,6 +33,7 @@ object ProfileParser {
 
     private const val TIMELINE = "\"xdt_api__v1__feed__user_timeline_graphql_connection\":"
     private const val REELS_MEDIA_CONN = "\"xdt_api__v1__feed__reels_media__connection\":"
+    private const val REELS_MEDIA = "\"xdt_api__v1__feed__reels_media\":"
 
     /**
      * Las publicaciones que trae incrustadas la página de un perfil (instagram.com/<usuario>/): las 12 más
@@ -69,6 +70,88 @@ object ProfileParser {
             at = html.indexOf(REELS_MEDIA_CONN, at + REELS_MEDIA_CONN.length)
         }
         return fallback
+    }
+
+    /**
+     * Historias activas de una cuenta incrustadas en el HTML de `instagram.com/stories/<usuario>/`
+     * (o `instagram.com/stories/<usuario>/<pk>/`). Busca tanto en `xdt_api__v1__feed__reels_media__connection`
+     * como en `xdt_api__v1__feed__reels_media` y devuelve el nodo del creador pedido (nunca el de otra cuenta).
+     */
+    fun storyReel(html: String, username: String, userId: String? = null, storyPk: String? = null): JSONObject? {
+        val nodes = collectStoryNodes(html)
+        if (nodes.isEmpty()) return null
+        if (!storyPk.isNullOrBlank()) {
+            nodes.firstOrNull { node ->
+                node.optJSONArray("items")?.objects().orEmpty().any { item ->
+                    item.str("pk") == storyPk || item.str("id")?.substringBefore('_') == storyPk
+                }
+            }?.let { return it }
+        }
+        if (username.isNotBlank()) {
+            nodes.firstOrNull { node ->
+                node.optJSONObject("user")?.str("username")?.equals(username, ignoreCase = true) == true ||
+                    node.optJSONArray("items")?.objects().orEmpty().any {
+                        it.optJSONObject("user")?.str("username")?.equals(username, ignoreCase = true) == true
+                    }
+            }?.let { return it }
+        }
+        val uid = userId?.takeIf { it.isNotBlank() } ?: username.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        if (uid != null) {
+            nodes.firstOrNull { node ->
+                node.str("id") == uid ||
+                    node.optJSONObject("user")?.let { u -> u.str("pk") == uid || u.str("pk_id") == uid || u.str("id") == uid } == true ||
+                    node.optJSONArray("items")?.objects().orEmpty().any { item ->
+                        item.optJSONObject("user")?.let { u -> u.str("pk") == uid || u.str("pk_id") == uid || u.str("id") == uid } == true
+                    }
+            }?.let { return it }
+        }
+        return nodes.singleOrNull()
+    }
+
+    private fun collectStoryNodes(html: String): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        val seenKeys = mutableSetOf<String>()
+        fun addIfStory(node: JSONObject?) {
+            if (node == null) return
+            val id = node.str("id").orEmpty()
+            if (id.startsWith("highlight:")) return
+            val items = node.optJSONArray("items")
+            if (items == null || items.length() == 0) return
+            val key = id.ifEmpty {
+                node.optJSONObject("user")?.str("username")
+                    ?: items.optJSONObject(0)?.let { it.str("pk") ?: it.str("id") }.orEmpty()
+            }
+            if (key.isEmpty() || seenKeys.add(key)) out += node
+        }
+
+        var at = html.indexOf(REELS_MEDIA_CONN)
+        while (at >= 0) {
+            val start = html.indexOf('{', at + REELS_MEDIA_CONN.length)
+            if (start >= 0) {
+                matchingBrace(html, start)?.let { end ->
+                    val conn = runCatching { JSONObject(html.substring(start, end + 1)) }.getOrNull()
+                    conn?.optJSONArray("edges")?.objects().orEmpty().forEach { addIfStory(it.optJSONObject("node")) }
+                }
+            }
+            at = html.indexOf(REELS_MEDIA_CONN, at + REELS_MEDIA_CONN.length)
+        }
+
+        var at2 = html.indexOf(REELS_MEDIA)
+        while (at2 >= 0) {
+            val start = html.indexOf('{', at2 + REELS_MEDIA.length)
+            if (start >= 0) {
+                matchingBrace(html, start)?.let { end ->
+                    val obj = runCatching { JSONObject(html.substring(start, end + 1)) }.getOrNull()
+                    obj?.optJSONArray("reels_media")?.objects().orEmpty().forEach(::addIfStory)
+                    obj?.optJSONObject("reels")?.let { map ->
+                        val keys = map.keys()
+                        while (keys.hasNext()) addIfStory(map.optJSONObject(keys.next()))
+                    }
+                }
+            }
+            at2 = html.indexOf(REELS_MEDIA, at2 + REELS_MEDIA.length)
+        }
+        return out
     }
 
     /** Datos de la cuenta [username] en la página de su perfil (aunque no tenga publicaciones visibles). */

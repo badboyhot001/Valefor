@@ -96,6 +96,27 @@ class ImprovementsTest {
         )!!
         assertEquals("0.4.0", r.version)
         assertEquals("https://a/Valefor-0.4.0.apk", r.apkUrl)
+
+        val withNotes = Release("0.11.0", "https://a/v.apk", "https://a/tag", "Mejoras varias")
+        assertEquals(withNotes, UpdateChecker.decode(UpdateChecker.encode(withNotes)))
+        assertTrue(withNotes.hasDirectApk)
+        val pageOnly = Release("0.11.0", "https://a/tag", "https://a/tag", null)
+        assertFalse(pageOnly.hasDirectApk)
+        val withoutNotes = Release("0.11.1", "https://a/v2.apk", "https://a/tag2", null)
+        assertEquals(withoutNotes, UpdateChecker.decode(UpdateChecker.encode(withoutNotes)))
+        assertNull(UpdateChecker.decode(null))
+        assertNull(UpdateChecker.decode("no-es-json"))
+    }
+
+    @Test
+    fun reglasActualizadorApk() {
+        assertEquals("Valefor-0.11.0.apk", ApkUpdateRules.fileName("v0.11.0"))
+        assertEquals("Valefor-0.11.0_beta.apk", ApkUpdateRules.fileName("0.11.0/beta"))
+        assertTrue(ApkUpdateRules.isZipHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04), 4))
+        assertFalse(ApkUpdateRules.isZipHeader("<html>".toByteArray(), 6))
+        assertFalse(ApkUpdateRules.isZipHeader(byteArrayOf(0x50), 1))
+        assertEquals("5.0 / 10.0 MB · 50%", ApkUpdateRules.formatProgress(5L * 1024 * 1024, 10L * 1024 * 1024))
+        assertEquals("2.5 MB", ApkUpdateRules.formatProgress((2.5 * 1024 * 1024).toLong(), -1L))
     }
 
     @Test

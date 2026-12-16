@@ -1,5 +1,7 @@
 package io.valefor.ui.home
 
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -23,6 +25,7 @@ import io.valefor.data.UpdateChecker
 import io.valefor.data.XException
 import io.valefor.data.XLinks
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +34,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+
+/** Estado de la descarga e instalación interna de una actualización de Valefor. */
+sealed interface UpdateInstallState {
+    data object Idle : UpdateInstallState
+    data class Downloading(val progress: Float, val detail: String?) : UpdateInstallState
+    data object NeedsPermission : UpdateInstallState
+    data class Error(val message: String) : UpdateInstallState
+}
 
 data class HomeUiState(
     val activeTab: PlatformTab = PlatformTab.Instagram,
@@ -48,6 +60,8 @@ data class HomeUiState(
     val trayLoading: Boolean = false,
     val trayError: String? = null,
     val trayLoadedAt: Long = 0,
+    /** Filtro de búsqueda de creador en las historias de Instagram. */
+    val trayQuery: String = "",
     /** Cuenta de la bandeja que se está abriendo (para marcar su círculo). */
     val openingReel: String? = null,
     /** Avance mientras se invoca, p. ej. "Historia 3 de 9…". */
@@ -56,8 +70,12 @@ data class HomeUiState(
     val bulkSelected: Set<String> = emptySet(),
     /** Avance de la descarga de historias en lote; null si no hay ninguna en marcha. */
     val bulkText: String? = null,
-    /** Versión nueva disponible en GitHub. */
+    /** Versión nueva disponible en GitHub (mantiene activa la alerta discreta). */
     val update: Release? = null,
+    /** Muestra el aviso/notificación emergente de nueva versión; al cerrarlo queda la alerta discreta. */
+    val showUpdateDialog: Boolean = false,
+    /** Progreso o error de la descarga/instalación interna del APK. */
+    val updateInstall: UpdateInstallState = UpdateInstallState.Idle,
     val checkingUpdates: Boolean = false,
     /** Avance de la revisión de novedades de tus favoritos; null si no hay ninguna en marcha. */
     val favCheckText: String? = null,
@@ -65,6 +83,8 @@ data class HomeUiState(
     val fbTray: List<StoryReel> = emptyList(),
     val fbTrayLoading: Boolean = false,
     val fbTrayError: String? = null,
+    /** Filtro de búsqueda de creador en las historias de Facebook. */
+    val fbTrayQuery: String = "",
     val openingFbReel: String? = null,
     val fbBulkSelected: Set<String> = emptySet(),
     val fbBulkText: String? = null,
@@ -100,6 +120,10 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Petición de volver a la pantalla de pestañas (p. ej. al recibir un enlace compartido). */
     private val _homeRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val homeRequests: SharedFlow<Unit> = _homeRequests
+
+    /** Intents del sistema que debe lanzar la Activity (instalador del APK, permiso o navegador). */
+    private val _intents = MutableSharedFlow<Intent>(extraBufferCapacity = 2)
+    val intents: SharedFlow<Intent> = _intents
     val prefs get() = c.prefs
     val userAgent get() = c.session.userAgent
 
@@ -116,6 +140,10 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var fbTrayJob: Job? = null
     private var fbBulkJob: Job? = null
     private var xAccountJob: Job? = null
+    private var lastUpdateCheckAt = 0L
+    private var updateJob: Job? = null
+    private var pendingApk: File? = null
+    private var waitingInstallPermission = false
 
     init {
         // Una sola vez: lo descargado con la 0.2.0 pasa a DCIM/Valefor, donde la galería sí lo enseña.
@@ -126,6 +154,25 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 if (moved > 0) _messages.tryEmit("${files(moved)} movidos a la galería › Valefor")
             }
         }
+        // Restaura la alerta discreta si ya se conocía una versión nueva aún no instalada.
+        var keepApkVersion: String? = null
+        UpdateChecker.decode(c.prefs.cachedUpdate)?.let { cached ->
+            if (UpdateChecker.isNewer(cached.version, BuildConfig.VERSION_NAME)) {
+                keepApkVersion = cached.version
+                if (c.prefs.updateCheck) {
+                    _state.update {
+                        it.copy(
+                            update = cached,
+                            showUpdateDialog = cached.version != c.prefs.notifiedUpdateVersion,
+                        )
+                    }
+                }
+            } else {
+                c.prefs.cachedUpdate = null
+                c.prefs.notifiedUpdateVersion = null
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) { c.updater.cleanupOld(keepVersion = keepApkVersion) }
         // La cola de descargas vive fuera de esta pantalla: aquí solo se refleja.
         viewModelScope.launch { c.downloadCenter.states.collect { refreshItemStates() } }
         viewModelScope.launch { c.downloadCenter.messages.collect { _messages.tryEmit(it) } }
@@ -145,6 +192,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun onResume() {
         loadForTab(_state.value.activeTab)
+        resumePendingInstallIfAllowed()
+        checkUpdates()
     }
 
     /** Carga perezosa: solo toca la red y la sesión de la plataforma que el usuario tiene abierta. */
@@ -250,18 +299,14 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 }
                 is IgLinks.Link.Story -> {
                     lastSummoned = input
-                    val reel = trayNow().firstOrNull { it.username.equals(link.username, ignoreCase = true) }
-                    when {
-                        reel != null -> showStories(c.stories.reelStories(reel, ::progress), link.storyPk)
-                        link.storyPk != null -> showStories(c.stories.singleStory(link.storyPk, link.username), link.storyPk)
-                        else -> {
-                            fail(
-                                "@${link.username} no aparece en tu bandeja de historias: no tiene historias activas o no la sigues. " +
-                                    "Instagram ya no deja pedir historias fuera de tu bandeja; con el enlace de una historia concreta sí funciona.",
-                            )
-                            return@fetch
-                        }
-                    }
+                    val post = c.stories.storiesForLink(
+                        username = link.username,
+                        storyPk = link.storyPk,
+                        cachedTray = _state.value.tray,
+                        refreshTray = ::refreshTrayNow,
+                        onProgress = ::progress,
+                    )
+                    showStories(post, link.storyPk)
                 }
                 is IgLinks.Link.Highlight -> {
                     lastSummoned = input
@@ -368,12 +413,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         if (total > 1 && done < total) _state.update { it.copy(loadingText = "Historia ${done + 1} de $total…") }
     }
 
-    /** La bandeja ya cargada, o la pide ahora si aún no la hay. */
-    private suspend fun trayNow(): List<StoryReel> {
-        _state.value.tray.takeIf { it.isNotEmpty() }?.let { return it }
+    /** Pide la bandeja fresca a Instagram y actualiza el estado en pantalla. */
+    private suspend fun refreshTrayNow(): List<StoryReel> {
         val tray = c.stories.tray()
         trayAttemptAt = System.currentTimeMillis()
-        _state.update { it.copy(tray = tray, trayLoadedAt = System.currentTimeMillis(), trayError = null) }
+        val ids = tray.map { it.userId }.toSet()
+        _state.update {
+            it.copy(
+                tray = tray,
+                trayLoadedAt = System.currentTimeMillis(),
+                trayError = null,
+                bulkSelected = it.bulkSelected intersect ids,
+            )
+        }
         return tray
     }
 
@@ -420,7 +472,9 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             )
             return
         }
-        val match = storyPk?.let { pk -> post.items.filter { it.id == pk }.map { it.index }.toSet() }.orEmpty()
+        val match = storyPk?.let { pk ->
+            post.items.filter { it.id == pk || it.id?.substringBefore('_') == pk }.map { it.index }.toSet()
+        }.orEmpty()
         if (storyPk != null && match.isEmpty()) {
             _messages.tryEmit("Esa historia ya caducó (duran 24 h). Te muestro las que siguen activas.")
         }
@@ -464,6 +518,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     // ---- Historias de varias cuentas de golpe ----
+
+    fun onTrayQuery(query: String) = _state.update { it.copy(trayQuery = query) }
 
     /** Pulsación larga en un círculo: entra o sale de la selección. */
     fun toggleBulk(reel: StoryReel) = _state.update {
@@ -675,6 +731,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         fetch { showStories(c.facebookClient.reelStories(reel), null) }
     }
 
+    fun onFbTrayQuery(query: String) = _state.update { it.copy(fbTrayQuery = query) }
+
     fun toggleFbBulk(reel: StoryReel) = _state.update {
         if (it.fbBulkText != null) it
         else it.copy(fbBulkSelected = if (reel.userId in it.fbBulkSelected) it.fbBulkSelected - reel.userId else it.fbBulkSelected + reel.userId)
@@ -725,7 +783,10 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         fbBulkJob?.cancel()
         fbTrayAttemptAt = 0
         _state.update {
-            it.copy(fbTray = emptyList(), fbTrayLoading = false, fbTrayError = null, openingFbReel = null, fbBulkSelected = emptySet(), fbBulkText = null)
+            it.copy(
+                fbTray = emptyList(), fbTrayLoading = false, fbTrayError = null, fbTrayQuery = "",
+                openingFbReel = null, fbBulkSelected = emptySet(), fbBulkText = null,
+            )
         }
     }
 
@@ -854,7 +915,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         profileAttemptAt = 0
         _state.update {
             it.copy(
-                tray = emptyList(), trayLoadedAt = 0, trayError = null, trayLoading = false,
+                tray = emptyList(), trayLoadedAt = 0, trayError = null, trayLoading = false, trayQuery = "",
                 post = null, selected = emptySet(), itemStates = emptyMap(), downloading = false,
                 loading = false, error = null, openingReel = null, loadingText = null,
                 bulkSelected = emptySet(), bulkText = null, favCheckText = null,
@@ -872,26 +933,46 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     // ---- Actualizaciones ----
 
-    /** Mira en GitHub si hay versión nueva, como mucho una vez al día salvo que se pida. */
+    /**
+     * Comprueba en GitHub si hay versión nueva: siempre al abrir la app, al volver si pasaron al menos
+     * 5 minutos, o bajo demanda desde Ajustes. La primera vez que detecta una versión nueva notifica con
+     * un aviso y, al cerrarlo, deja una alerta discreta visible hasta instalarla.
+     */
     fun checkUpdates(force: Boolean = false) {
         if (!force && !c.prefs.updateCheck) return
         if (_state.value.checkingUpdates) return
         val now = System.currentTimeMillis()
-        if (!force && now - c.prefs.lastUpdateCheck < UPDATE_TTL_MS) return
+        if (!force && lastUpdateCheckAt != 0L && now - lastUpdateCheckAt < UPDATE_RESUME_TTL_MS) return
+        lastUpdateCheckAt = now
         viewModelScope.launch {
             _state.update { it.copy(checkingUpdates = true) }
             try {
                 val latest = c.updates.latest()
                 if (latest != null) c.prefs.lastUpdateCheck = now
                 val newer = latest?.takeIf { UpdateChecker.isNewer(it.version, BuildConfig.VERSION_NAME) }
-                val visible = newer?.takeIf { force || it.version != c.prefs.dismissedVersion }
-                _state.update { it.copy(update = visible) }
+                when {
+                    newer != null -> {
+                        c.prefs.cachedUpdate = UpdateChecker.encode(newer)
+                        val notifyNow = !force && newer.version != c.prefs.notifiedUpdateVersion
+                        _state.update {
+                            it.copy(
+                                update = newer,
+                                showUpdateDialog = if (notifyNow) true else it.showUpdateDialog,
+                            )
+                        }
+                    }
+                    latest != null -> {
+                        c.prefs.cachedUpdate = null
+                        c.prefs.notifiedUpdateVersion = null
+                        _state.update { it.copy(update = null, showUpdateDialog = false) }
+                    }
+                }
                 if (force) {
                     _messages.tryEmit(
                         when {
                             latest == null -> "No pude consultar GitHub, o aún no hay versiones publicadas."
                             newer == null -> "Tienes la última versión (${BuildConfig.VERSION_NAME.substringBefore('-')})."
-                            else -> "Hay una versión nueva: ${newer.version}"
+                            else -> "Hay una versión nueva: v${newer.version}"
                         },
                     )
                 }
@@ -901,9 +982,103 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    fun dismissUpdate() {
-        _state.value.update?.let { c.prefs.dismissedVersion = it.version }
-        _state.update { it.copy(update = null) }
+    fun openUpdateDialog() {
+        if (_state.value.update != null) _state.update { it.copy(showUpdateDialog = true) }
+    }
+
+    /** Cierra la notificación inicial pero deja la alerta discreta de nueva versión visible. */
+    fun dismissUpdateDialog() {
+        _state.value.update?.let { c.prefs.notifiedUpdateVersion = it.version }
+        _state.update {
+            val nextInstall = if (it.updateInstall is UpdateInstallState.Downloading) it.updateInstall else UpdateInstallState.Idle
+            it.copy(showUpdateDialog = false, updateInstall = nextInstall)
+        }
+    }
+
+    /**
+     * Descarga el APK de la nueva versión dentro de la propia app y lanza directamente el instalador
+     * del sistema encima de Valefor. Si falta el permiso de orígenes desconocidos, abre el ajuste de
+     * Android y, al volver atrás, lanza la instalación automáticamente.
+     */
+    fun installUpdate() {
+        val release = _state.value.update ?: return
+        c.prefs.notifiedUpdateVersion = release.version
+        if (!release.hasDirectApk) {
+            _state.update { it.copy(showUpdateDialog = false) }
+            _intents.tryEmit(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        if (updateJob?.isActive == true) {
+            _state.update { it.copy(showUpdateDialog = true) }
+            return
+        }
+        updateJob = viewModelScope.launch {
+            try {
+                val ready = c.updater.existingApk(release.version) ?: run {
+                    _state.update {
+                        it.copy(
+                            updateInstall = UpdateInstallState.Downloading(0f, "Conectando…"),
+                            showUpdateDialog = true,
+                        )
+                    }
+                    c.updater.download(release) { progress, detail ->
+                        _state.update { it.copy(updateInstall = UpdateInstallState.Downloading(progress, detail)) }
+                    }
+                }
+                pendingApk = ready
+                launchApkInstaller(ready)
+            } catch (e: CancellationException) {
+                _state.update { it.copy(updateInstall = UpdateInstallState.Idle) }
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "No se pudo descargar la actualización."
+                _state.update { it.copy(updateInstall = UpdateInstallState.Error(msg), showUpdateDialog = true) }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateJob?.cancel()
+        waitingInstallPermission = false
+        _state.update { it.copy(updateInstall = UpdateInstallState.Idle) }
+    }
+
+    private fun launchApkInstaller(apk: File) {
+        if (c.updater.canInstall()) {
+            waitingInstallPermission = false
+            _state.update { it.copy(updateInstall = UpdateInstallState.Idle, showUpdateDialog = false) }
+            _intents.tryEmit(c.updater.installIntent(apk))
+        } else {
+            waitingInstallPermission = true
+            _state.update { it.copy(updateInstall = UpdateInstallState.NeedsPermission, showUpdateDialog = true) }
+            _messages.tryEmit("Activa «Permitir desde esta fuente» y vuelve atrás para instalar.")
+            _intents.tryEmit(c.updater.unknownSourcesIntent())
+        }
+    }
+
+    private fun resumePendingInstallIfAllowed() {
+        if (!waitingInstallPermission) return
+        waitingInstallPermission = false
+        val apk = pendingApk?.takeIf { it.exists() } ?: return
+        if (c.updater.canInstall()) {
+            _state.update { it.copy(updateInstall = UpdateInstallState.Idle, showUpdateDialog = false) }
+            _intents.tryEmit(c.updater.installIntent(apk))
+        } else {
+            _state.update { it.copy(updateInstall = UpdateInstallState.NeedsPermission, showUpdateDialog = true) }
+        }
+    }
+
+    fun setUpdateCheck(on: Boolean) {
+        c.prefs.updateCheck = on
+        if (on) {
+            lastUpdateCheckAt = 0L
+            val cached = UpdateChecker.decode(c.prefs.cachedUpdate)
+                ?.takeIf { UpdateChecker.isNewer(it.version, BuildConfig.VERSION_NAME) }
+            if (cached != null) _state.update { it.copy(update = cached) }
+            checkUpdates()
+        } else {
+            _state.update { it.copy(update = null, showUpdateDialog = false) }
+        }
     }
 
     // ---- Ajustes ----
@@ -929,7 +1104,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     companion object {
         private const val TRAY_TTL_MS = 5 * 60_000L
         private const val PROFILE_RETRY_MS = 10 * 60_000L
-        private const val UPDATE_TTL_MS = 24 * 3600_000L
+        private const val UPDATE_RESUME_TTL_MS = 5 * 60_000L
 
         fun files(n: Int) = DownloadCenter.files(n)
 

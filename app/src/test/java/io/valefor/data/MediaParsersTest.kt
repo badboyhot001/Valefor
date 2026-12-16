@@ -203,4 +203,54 @@ class MediaParsersTest {
     fun `sin archivos es error de formato`() {
         MediaParsers.fromApiItem(JSONObject("""{"code":"X","user":{"username":"x"}}"""), "sesión")
     }
+
+    @Test
+    fun `historias de creador desde HTML SSR devuelve todas y no confunde con otras cuentas`() {
+        val html = """
+        <html><body><script type="application/json">{"data":{"xdt_api__v1__feed__reels_media__connection":{"edges":[
+          {"node":{"id":"highlight:99","user":{"pk":"10","username":"creador"},"items":[
+            {"pk":"999","taken_at":1700000000,"media_type":1,"image_versions2":{"candidates":[{"url":"https://cdn/hl.jpg","width":1080,"height":1920}]}}
+          ]}},
+          {"node":{"id":"20","user":{"pk":"20","username":"otro"},"items":[
+            {"pk":"500","taken_at":1700000000,"media_type":1,"image_versions2":{"candidates":[{"url":"https://cdn/o1.jpg","width":1080,"height":1920}]}}
+          ]}},
+          {"node":{"id":"10","user":{"pk":"10","username":"creador","profile_pic_url":"https://cdn/av.jpg"},"items":[
+            {"id":"101_10","taken_at":1700000100,"media_type":1,"image_versions2":{"candidates":[{"url":"https://cdn/c1.jpg","width":1080,"height":1920}]}},
+            {"pk":"102","taken_at":1700000200,"media_type":2,"image_versions2":{"candidates":[{"url":"https://cdn/c2.jpg","width":720,"height":1280}]},
+             "video_versions":[{"url":"https://cdn/c2.mp4","width":720,"height":1280}]},
+            {"pk":"103","taken_at":1700000300,"media_type":1,"image_versions2":{"candidates":[{"url":"https://cdn/c3.jpg","width":1080,"height":1920}]}}
+          ]}}
+        ]}}}</script></body></html>
+        """.trimIndent()
+        val node = ProfileParser.storyReel(html, username = "creador", storyPk = "102")!!
+        val post = MediaParsers.storyReel(node, PostKind.Stories, "sesión")
+        assertEquals("creador", post.owner)
+        assertEquals(listOf("101", "102", "103"), post.items.map { it.id })
+        // Si pedimos una cuenta que no está entre varios reels, no debe devolver el de otro creador.
+        assertNull(ProfileParser.storyReel(html, username = "nadie"))
+    }
+
+    @Test
+    fun `historias desde HTML SSR con xdt_api__v1__feed__reels_media y merge deduplicado`() {
+        val html = """
+        <script type="application/json">{"xdt_api__v1__feed__reels_media":{"reels_media":[
+          {"id":"77","user":{"pk":"77","username":"artista"},"items":[
+            {"pk":"201","taken_at":1700000200,"media_type":1,"image_versions2":{"candidates":[{"url":"https://cdn/201.jpg","width":1080,"height":1920}]}}
+          ]}
+        ]}}</script>
+        """.trimIndent()
+        val node = ProfileParser.storyReel(html, username = "artista")!!
+        val base = MediaParsers.storyReel(node, PostKind.Stories, "sesión")
+        assertEquals(listOf("201"), base.items.map { it.id })
+
+        val extra = JSONObject(
+            """{"pk":"200","taken_at":1700000100,"media_type":1,"user":{"pk":"77","username":"artista"},
+               "image_versions2":{"candidates":[{"url":"https://cdn/200.jpg","width":1080,"height":1920}]}}""",
+        )
+        val merged = MediaParsers.mergeStoryItem(base, extra)
+        assertEquals(listOf("200", "201"), merged.items.map { it.id })
+        assertEquals(listOf(0, 1), merged.items.map { it.index })
+        // Duplicado no se vuelve a añadir.
+        assertEquals(2, MediaParsers.mergeStoryItem(merged, extra).items.size)
+    }
 }

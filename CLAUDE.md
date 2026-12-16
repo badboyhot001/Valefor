@@ -45,7 +45,9 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   el medio en bloques y lo guarda en `DCIM/Valefor/Telegram`. `CookieJar` limpia `WebStorage` por origen para no borrar
   nunca la sesión de Telegram Web al cambiar de cuenta en Instagram, Facebook o X.
 - `data/Favorites.kt`: cuentas con estrella y aviso de publicaciones nuevas (se guardan en `Prefs`).
-- `data/Updates.kt`: avisa de versiones nuevas leyendo las Releases públicas de GitHub (`badboyhot001/Valefor`).
+- `data/Updates.kt` y `data/AppUpdater.kt`: detecta automáticamente versiones nuevas en GitHub (`badboyhot001/Valefor`)
+  al abrir/volver a la app, notifica la primera vez, mantiene una alerta discreta en la barra superior y descarga/lanza
+  el APK directamente desde la propia app vía `FileProvider`.
 - `data/FacebookClient.kt`, `data/FacebookPageBridge.kt`, `data/FacebookParsers.kt`: **todo lo que depende de Facebook**.
   `FacebookPageBridge` abre la página real en un WebView oculto (con tu sesión) y lee su HTML ya cargado; a diferencia
   de Instagram, no hace falta imitar llamadas internas porque el vídeo, la foto o las historias ya vienen dentro de esa misma página.
@@ -89,3 +91,7 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 10. ✅ Fase 10 (0.10.0): navegación en 5 pestañas inferiores (solo iconos) con carga perezosa por plataforma, botín reciente
     separado por red, acceso global a Ajustes e Invocar con salto automático al compartir/pegar enlaces, gestión/borrado de
     cuentas directamente en cada pestaña (fuera de Ajustes) y detección reforzada de historias abiertas en Telegram Web.
+11. ✅ Fase 11 (0.11.0): historias completas del creador al compartir una historia de Instagram (SSR + bandeja actualizada +
+    respaldo `reels_media`), buscador de creadores en las bandejas de historias de seguidos (Instagram y Facebook) y
+    detección automática de nuevas versiones al acceder a la app con aviso inicial, alerta discreta en la barra superior y
+    actualización directa del APK desde la propia app.

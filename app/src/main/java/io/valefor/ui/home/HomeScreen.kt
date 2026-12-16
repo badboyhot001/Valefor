@@ -39,14 +39,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -72,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -98,6 +103,7 @@ import io.valefor.data.PlatformTab
 import io.valefor.data.PostKind
 import io.valefor.data.Profile
 import io.valefor.data.Release
+import io.valefor.data.StoryFilter
 import io.valefor.data.StoryReel
 import io.valefor.data.XAccount
 import io.valefor.ui.components.AccountRow
@@ -185,19 +191,18 @@ fun HomeScreen(
     LaunchedEffect(postKey) {
         val post = state.post ?: return@LaunchedEffect
         val targetTab = PlatformTab.forPost(post)
-        val hasUpdate = if (state.update != null) 1 else 0
         val hasClip = if (state.clipboardSuggestion != null) 1 else 0
         when (targetTab) {
             PlatformTab.Instagram -> {
-                val idx = hasUpdate + 1 + (if (loggedIn) 1 else 0) + (if (loggedIn && favorites.isNotEmpty()) 1 else 0) + hasClip + 1
+                val idx = 1 + (if (loggedIn) 1 else 0) + (if (loggedIn && favorites.isNotEmpty()) 1 else 0) + hasClip + 1
                 igList.animateScrollToItem(idx)
             }
             PlatformTab.Facebook -> {
-                val idx = hasUpdate + 1 + (if (fbLoggedIn) 1 else 0) + hasClip + 1
+                val idx = 1 + (if (fbLoggedIn) 1 else 0) + hasClip + 1
                 fbList.animateScrollToItem(idx)
             }
             PlatformTab.X -> {
-                val idx = hasUpdate + 1 + hasClip + 1
+                val idx = 1 + hasClip + 1
                 xList.animateScrollToItem(idx)
             }
             else -> Unit
@@ -205,6 +210,22 @@ fun HomeScreen(
     }
 
     val hideBottomBar = activeTab == PlatformTab.Telegram && telegramStoryOpen
+
+    if (state.showUpdateDialog) {
+        state.update?.let { release ->
+            UpdateAvailableDialog(
+                release = release,
+                installState = state.updateInstall,
+                onInstall = vm::installUpdate,
+                onCancelDownload = vm::cancelUpdateDownload,
+                onOpenBrowser = {
+                    vm.dismissUpdateDialog()
+                    openUrl(context, release.apkUrl)
+                },
+                onDismiss = vm::dismissUpdateDialog,
+            )
+        }
+    }
 
     if (showSummonSheet) {
         GlobalSummonSheet(
@@ -230,6 +251,9 @@ fun HomeScreen(
                 activeTab = activeTab,
                 showSaved = activeTab == PlatformTab.Instagram && loggedIn,
                 hasTelegramLoot = tgHistory.isNotEmpty(),
+                update = state.update,
+                updateInstall = state.updateInstall,
+                onOpenUpdate = vm::openUpdateDialog,
                 onSummon = { showSummonSheet = true },
                 onSaved = onSaved,
                 onRefreshWhatsApp = statuses::refresh,
@@ -385,11 +409,6 @@ private fun PlatformFeedTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        state.update?.let { release ->
-            item(key = "update") {
-                UpdateCard(release, onGet = { openUrl(context, release.apkUrl) }, onDismiss = vm::dismissUpdate)
-            }
-        }
         when (tab) {
             PlatformTab.Instagram -> {
                 item(key = "ig-session") {
@@ -409,12 +428,14 @@ private fun PlatformFeedTab(
                         StoriesTrayCard(
                             title = "Historias de tus seguidos",
                             tray = state.tray,
+                            query = state.trayQuery,
                             loading = state.trayLoading,
                             error = state.trayError,
                             openingId = state.openingReel,
                             bulkSelected = state.bulkSelected,
                             bulkText = state.bulkText,
                             emptyText = "Nadie a quien sigues tiene historias ahora.",
+                            onQueryChange = vm::onTrayQuery,
                             onReload = { vm.loadTray(force = true) },
                             onOpen = vm::openReel,
                             onToggleBulk = vm::toggleBulk,
@@ -443,12 +464,14 @@ private fun PlatformFeedTab(
                         StoriesTrayCard(
                             title = "Historias de Facebook",
                             tray = state.fbTray,
+                            query = state.fbTrayQuery,
                             loading = state.fbTrayLoading,
                             error = state.fbTrayError,
                             openingId = state.openingFbReel,
                             bulkSelected = state.fbBulkSelected,
                             bulkText = state.fbBulkText,
                             emptyText = "Nadie tiene historias activas en Facebook ahora.",
+                            onQueryChange = vm::onFbTrayQuery,
                             onReload = { vm.loadFbTray(force = true) },
                             onOpen = vm::openFbReel,
                             onToggleBulk = vm::toggleFbBulk,
@@ -508,6 +531,9 @@ private fun PlatformTopBar(
     activeTab: PlatformTab,
     showSaved: Boolean,
     hasTelegramLoot: Boolean,
+    update: Release?,
+    updateInstall: UpdateInstallState,
+    onOpenUpdate: () -> Unit,
     onSummon: () -> Unit,
     onSaved: () -> Unit,
     onRefreshWhatsApp: () -> Unit,
@@ -567,7 +593,65 @@ private fun PlatformTopBar(
                 }
             }
             IconButton(onClick = onSettings) {
-                Icon(VfIcons.Gear, contentDescription = "Ajustes", tint = Vf.Text, modifier = Modifier.size(22.dp))
+                Box {
+                    Icon(VfIcons.Gear, contentDescription = "Ajustes", tint = Vf.Text, modifier = Modifier.size(22.dp))
+                    if (update != null) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Vf.Bronze),
+                        )
+                    }
+                }
+            }
+        }
+        if (update != null) {
+            val downloading = updateInstall as? UpdateInstallState.Downloading
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Vf.Jade.copy(alpha = 0.09f))
+                    .clickable(onClick = onOpenUpdate)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusDot(Vf.Jade)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (downloading != null) {
+                        "Descargando v${update.version}" + (downloading.detail?.let { " · $it" } ?: "…")
+                    } else {
+                        "Nueva versión v${update.version} disponible"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Vf.Jade,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (downloading != null) "Ver" else "Actualizar",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Vf.Bronze,
+                )
+            }
+            if (downloading != null) {
+                if (downloading.progress >= 0f) {
+                    LinearProgressIndicator(
+                        progress = { downloading.progress },
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = Vf.Jade,
+                        trackColor = Vf.Cave,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = Vf.Jade,
+                        trackColor = Vf.Cave,
+                    )
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Border.copy(alpha = 0.7f)))
@@ -1358,12 +1442,14 @@ private fun ago(seconds: Long): String {
 private fun StoriesTrayCard(
     title: String,
     tray: List<StoryReel>,
+    query: String,
     loading: Boolean,
     error: String?,
     openingId: String?,
     bulkSelected: Set<String>,
     bulkText: String?,
     emptyText: String,
+    onQueryChange: (String) -> Unit,
     onReload: () -> Unit,
     onOpen: (StoryReel) -> Unit,
     onToggleBulk: (StoryReel) -> Unit,
@@ -1371,6 +1457,7 @@ private fun StoriesTrayCard(
     onDownloadBulk: () -> Unit,
 ) {
     val selecting = bulkSelected.isNotEmpty()
+    val filtered = remember(tray, query) { StoryFilter.filter(tray, query) }
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle(title, Modifier.weight(1f))
@@ -1382,14 +1469,28 @@ private fun StoriesTrayCard(
                 }
             }
         }
+        if (tray.isNotEmpty()) {
+            StorySearchBar(
+                query = query,
+                matchCount = filtered.size,
+                totalCount = tray.size,
+                onQueryChange = onQueryChange,
+            )
+        }
         when {
             error != null && tray.isEmpty() ->
                 Text(error, style = MaterialTheme.typography.bodySmall, color = Vf.Danger)
             tray.isEmpty() && !loading ->
                 Text(emptyText, style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
             tray.isEmpty() -> Spacer(Modifier.height(78.dp))
+            filtered.isEmpty() ->
+                Text(
+                    "No hay historias de «${query.trim()}».",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextMuted,
+                )
             else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(tray, key = { it.userId }) { reel ->
+                items(filtered, key = { it.userId }) { reel ->
                     StoryBubble(
                         reel,
                         opening = openingId == reel.userId,
@@ -1421,6 +1522,67 @@ private fun StoriesTrayCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = Vf.TextMuted,
             )
+        }
+    }
+}
+
+@Composable
+private fun StorySearchBar(
+    query: String,
+    matchCount: Int,
+    totalCount: Int,
+    onQueryChange: (String) -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val focus = LocalFocusManager.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .clip(shape)
+            .background(Vf.Cave)
+            .border(1.dp, if (query.isNotEmpty()) Vf.Jade.copy(alpha = 0.55f) else Vf.Border, shape)
+            .padding(start = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            VfIcons.Search,
+            contentDescription = null,
+            tint = if (query.isNotEmpty()) Vf.Jade else Vf.TextDim,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(
+                    "Buscar creador…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = Vf.Text),
+                cursorBrush = SolidColor(Vf.Jade),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Text(
+                "$matchCount/$totalCount",
+                style = MaterialTheme.typography.labelSmall,
+                color = Vf.TextDim,
+                modifier = Modifier.padding(end = 2.dp),
+            )
+            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(30.dp)) {
+                Icon(VfIcons.Close, contentDescription = "Limpiar búsqueda", tint = Vf.TextDim, modifier = Modifier.size(15.dp))
+            }
         }
     }
 }
@@ -1786,25 +1948,141 @@ private fun FavoriteBubble(f: Favorite, story: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Aviso de versión nueva publicada en GitHub. */
+/** Notificación inicial (y detalle al pulsar la alerta discreta) con actualización directa en la app. */
 @Composable
-private fun UpdateCard(release: Release, onGet: () -> Unit, onDismiss: () -> Unit) {
-    VfCard(accent = true) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Valefor ${release.version} disponible", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
-                Text(
-                    "Se instala encima de la tuya, sin perder nada.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Vf.TextDim,
-                )
+private fun UpdateAvailableDialog(
+    release: Release,
+    installState: UpdateInstallState,
+    onInstall: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val current = BuildConfig.VERSION_NAME.substringBefore('-')
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Vf.Lair,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SigilMark(28.dp, glow = true)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        when (installState) {
+                            is UpdateInstallState.Downloading -> "Descargando actualización"
+                            is UpdateInstallState.NeedsPermission -> "Permiso para instalar"
+                            else -> "Nueva versión disponible"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Vf.Text,
+                    )
+                    Text(
+                        "Valefor v${release.version} · tienes v$current",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Vf.Jade,
+                    )
+                }
             }
-            IconButton(onClick = onDismiss) {
-                Icon(VfIcons.Close, contentDescription = "Ocultar", tint = Vf.TextDim, modifier = Modifier.size(16.dp))
+        },
+        text = {
+            Column(
+                Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when (installState) {
+                    is UpdateInstallState.Downloading -> {
+                        if (installState.progress >= 0f) {
+                            LinearProgressIndicator(
+                                progress = { installState.progress },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+                                color = Vf.Jade,
+                                trackColor = Vf.Cave,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+                                color = Vf.Jade,
+                                trackColor = Vf.Cave,
+                            )
+                        }
+                        Text(
+                            installState.detail ?: "Descargando…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextDim,
+                        )
+                        Text(
+                            "Al terminar se abrirá el instalador automáticamente para actualizar sin perder nada.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextMuted,
+                        )
+                    }
+                    is UpdateInstallState.NeedsPermission -> {
+                        Text(
+                            "La descarga está lista. Android pide activar una única vez «Permitir desde esta fuente» para que Valefor pueda instalar actualizaciones.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextDim,
+                        )
+                        Text(
+                            "En cuanto concedas el permiso y vuelvas atrás, la instalación arrancará sola.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextMuted,
+                        )
+                    }
+                    is UpdateInstallState.Error -> {
+                        NoteBox(installState.message, Vf.Danger)
+                        Text(
+                            "Puedes reintentar aquí o abrir la descarga en el navegador.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextMuted,
+                        )
+                    }
+                    UpdateInstallState.Idle -> {
+                        release.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { notes ->
+                            Text(notes, style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+                        }
+                        Text(
+                            if (release.hasDirectApk) {
+                                "Se descarga y se instala desde la propia app, encima de la actual y sin perder tus cuentas ni tu historial."
+                            } else {
+                                "Se instala encima de tu versión actual sin perder tus cuentas ni tu historial."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextMuted,
+                        )
+                    }
+                }
             }
-        }
-        PrimaryButton("Descargar la nueva versión", onClick = onGet, icon = VfIcons.Download, modifier = Modifier.fillMaxWidth())
-    }
+        },
+        confirmButton = {
+            when (installState) {
+                is UpdateInstallState.Downloading -> TextButton(onClick = onDismiss) {
+                    Text("Ocultar", color = Vf.Jade)
+                }
+                is UpdateInstallState.NeedsPermission -> TextButton(onClick = onInstall) {
+                    Text("Dar permiso", color = Vf.Jade)
+                }
+                is UpdateInstallState.Error -> TextButton(onClick = onInstall) {
+                    Text("Reintentar", color = Vf.Jade)
+                }
+                UpdateInstallState.Idle -> TextButton(onClick = onInstall) {
+                    Text("Actualizar", color = Vf.Jade)
+                }
+            }
+        },
+        dismissButton = {
+            when (installState) {
+                is UpdateInstallState.Downloading -> TextButton(onClick = onCancelDownload) {
+                    Text("Cancelar", color = Vf.Danger)
+                }
+                is UpdateInstallState.Error -> TextButton(onClick = onOpenBrowser) {
+                    Text("Navegador", color = Vf.TextDim)
+                }
+                else -> TextButton(onClick = onDismiss) {
+                    Text("Más tarde", color = Vf.TextDim)
+                }
+            }
+        },
+    )
 }
 
 private fun openUrl(context: Context, url: String) {

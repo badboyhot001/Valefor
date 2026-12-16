@@ -1,6 +1,7 @@
 package io.valefor
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -219,6 +222,17 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
     LaunchedEffect(Unit) {
         vm.homeRequests.collect {
             screen = Screen.Home
+        }
+    }
+    // Instalador del sistema para actualizaciones internas (o permiso de orígenes desconocidos la primera vez).
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        vm.intents.collect { intent ->
+            try {
+                context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "No se pudo abrir el instalador en este móvil.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

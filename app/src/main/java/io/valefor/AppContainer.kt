@@ -2,6 +2,7 @@ package io.valefor
 
 import android.content.Context
 import android.webkit.WebSettings
+import io.valefor.data.AppUpdater
 import io.valefor.data.DownloadCenter
 import io.valefor.data.ExtractorChain
 import io.valefor.data.FacebookClient
@@ -54,6 +55,7 @@ class AppContainer(context: Context) {
     val downloads = MediaDownloader(context, http)
     val history = HistoryStore(context) { prefs.historyLimit }
     val updates = UpdateChecker(http, GITHUB_REPO)
+    val updater = AppUpdater(context.applicationContext, http)
     val whatsapp = WhatsAppStatuses(context, prefs)
     val facebook = FacebookSessionStore(prefs)
     private val fbThrottle = Throttle { prefs.minDelaySec * 1000L }

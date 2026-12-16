@@ -46,6 +46,8 @@ data class StoryReel(
     val count: Int,
     /** Ids de cada historia activa. Con ellos se pide cada una (la web ya no da el lote completo). */
     val mediaIds: List<String> = emptyList(),
+    /** Nombre visible de la cuenta (opcional, sirve para buscar creadores por nombre real). */
+    val fullName: String? = null,
 )
 
 /** Una cuenta de Instagram tal como sale en su perfil o en sus publicaciones. */

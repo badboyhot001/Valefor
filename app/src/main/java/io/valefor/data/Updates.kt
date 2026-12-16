@@ -7,7 +7,11 @@ import okhttp3.Request
 import org.json.JSONObject
 
 /** Versión publicada en GitHub. [apkUrl] es el APK adjunto, si lo hay; si no, la página de la versión. */
-data class Release(val version: String, val apkUrl: String, val pageUrl: String, val notes: String?)
+data class Release(val version: String, val apkUrl: String, val pageUrl: String, val notes: String?) {
+    /** True cuando la release tiene un archivo `.apk` directo descargable dentro de la app. */
+    val hasDirectApk: Boolean
+        get() = apkUrl != pageUrl || apkUrl.substringBefore('?').endsWith(".apk", ignoreCase = true)
+}
 
 /**
  * Comprueba si hay una versión nueva en las Releases de GitHub del proyecto. Solo pide un JSON público:
@@ -50,6 +54,24 @@ class UpdateChecker(private val http: OkHttpClient, private val repo: String) {
                 if (x != y) return x > y
             }
             return false
+        }
+
+        fun encode(release: Release): String = JSONObject().apply {
+            put("version", release.version)
+            put("apkUrl", release.apkUrl)
+            put("pageUrl", release.pageUrl)
+            if (release.notes != null) put("notes", release.notes)
+        }.toString()
+
+        fun decode(raw: String?): Release? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val o = JSONObject(raw)
+                val v = o.str("version") ?: return null
+                val apk = o.str("apkUrl") ?: return null
+                val page = o.str("pageUrl") ?: apk
+                Release(v, apk, page, o.str("notes"))
+            }.getOrNull()
         }
     }
 }

@@ -69,6 +69,16 @@ class Prefs(context: Context) {
         get() = sp.getString("dismissed_version", null)
         set(v) = sp.edit { putString("dismissed_version", v) }
 
+    /** Versión nueva para la que ya se mostró la notificación inicial (luego queda solo la alerta discreta). */
+    var notifiedUpdateVersion: String?
+        get() = sp.getString("notified_update_version", null)
+        set(v) = sp.edit { if (v == null) remove("notified_update_version") else putString("notified_update_version", v) }
+
+    /** Última versión nueva conocida (JSON de [Release]) para mostrar la alerta discreta al instante. */
+    var cachedUpdate: String?
+        get() = sp.getString("cached_update", null)
+        set(v) = sp.edit { if (v == null) remove("cached_update") else putString("cached_update", v) }
+
     /** Ya se pidió el permiso de notificaciones (Android 13+): no se insiste. */
     var notificationsAsked: Boolean
         get() = sp.getBoolean("notif_asked", false)

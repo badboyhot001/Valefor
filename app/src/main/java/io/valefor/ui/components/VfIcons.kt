@@ -47,6 +47,7 @@ object VfIcons {
         )
     }
     val Close by lazy { icon("close", "M6.5 6.5l11 11", "M17.5 6.5l-11 11") }
+    val Search by lazy { icon("search", "M11 4.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M15.8 15.8L20 20") }
     val Check by lazy { icon("check", "M5 12.5l4.5 4.5L19 7.5", width = 2.6f) }
     val Back by lazy { icon("back", "M15 5l-7 7 7 7") }
     val Logout by lazy { icon("logout", "M14 4H6.5v16H14", "M10 12h10.5", "M17.5 8.5L21 12l-3.5 3.5") }

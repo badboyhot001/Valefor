@@ -42,10 +42,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import android.app.KeyguardManager
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -54,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import io.valefor.BuildConfig
 import io.valefor.data.DiagLog
 import io.valefor.ui.components.GhostButton
+import io.valefor.ui.components.NoteBox
 import io.valefor.ui.components.PrimaryButton
 import io.valefor.ui.components.SectionTitle
 import io.valefor.ui.components.SigilMark
@@ -62,6 +61,7 @@ import io.valefor.ui.components.VfIcons
 import io.valefor.ui.components.VfTopBar
 import io.valefor.ui.components.valeforBackdrop
 import io.valefor.ui.home.HomeViewModel
+import io.valefor.ui.home.UpdateInstallState
 import io.valefor.ui.theme.Vf
 
 @Composable
@@ -169,22 +169,48 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit) {
                 SectionTitle("Actualizaciones")
                 SettingSwitch(
                     "Avisar de versiones nuevas",
-                    "Una vez al día mira en GitHub si hay una versión nueva de Valefor. Solo consulta la lista pública de versiones.",
+                    "Al abrir Valefor mira en GitHub si hay una versión nueva. Solo consulta la lista pública de versiones.",
                     initial = vm.prefs.updateCheck,
-                ) { vm.prefs.updateCheck = it }
+                ) { vm.setUpdateCheck(it) }
                 state.update?.let { rel ->
-                    PrimaryButton(
-                        "Descargar v${rel.version}",
-                        onClick = {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            } catch (_: ActivityNotFoundException) {
-                                Toast.makeText(context, "No hay navegador para abrir el enlace", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        icon = VfIcons.Download,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    val install = state.updateInstall
+                    if (install is UpdateInstallState.Downloading) {
+                        if (install.progress >= 0f) {
+                            LinearProgressIndicator(
+                                progress = { install.progress },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+                                color = Vf.Jade,
+                                trackColor = Vf.Cave,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+                                color = Vf.Jade,
+                                trackColor = Vf.Cave,
+                            )
+                        }
+                        Text(
+                            install.detail ?: "Descargando v${rel.version}…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Vf.TextDim,
+                        )
+                        GhostButton(
+                            "Cancelar descarga",
+                            onClick = vm::cancelUpdateDownload,
+                            icon = VfIcons.Close,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        if (install is UpdateInstallState.Error) {
+                            NoteBox(install.message, Vf.Danger)
+                        }
+                        PrimaryButton(
+                            "Actualizar a v${rel.version}",
+                            onClick = vm::installUpdate,
+                            icon = VfIcons.Download,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 GhostButton(
                     if (state.checkingUpdates) "Buscando…" else "Buscar ahora",
