@@ -26,6 +26,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("loot_grouped", true)
         set(v) = sp.edit { putBoolean("loot_grouped", v) }
 
+    /** Última pestaña de plataforma visitada (clave de [PlatformTab]). */
+    var activeTab: String?
+        get() = sp.getString("active_tab", null)
+        set(v) = sp.edit { if (v == null) remove("active_tab") else putString("active_tab", v) }
+
     /** Cuántas descargas recuerda "Botín reciente" (0 = ninguna). */
     var historyLimit: Int
         get() = sp.getInt("history_limit", 50)

@@ -15,6 +15,7 @@ import io.valefor.data.IgException
 import io.valefor.data.IgLinks
 import io.valefor.data.IgPost
 import io.valefor.data.ItemState
+import io.valefor.data.PlatformTab
 import io.valefor.data.PostKind
 import io.valefor.data.Release
 import io.valefor.data.StoryReel
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
+    val activeTab: PlatformTab = PlatformTab.Instagram,
     val input: String = "",
     val loading: Boolean = false,
     val error: String? = null,
@@ -69,7 +71,7 @@ data class HomeUiState(
 )
 
 class HomeViewModel(private val c: AppContainer) : ViewModel() {
-    private val _state = MutableStateFlow(HomeUiState())
+    private val _state = MutableStateFlow(HomeUiState(activeTab = PlatformTab.fromKey(c.prefs.activeTab)))
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -94,6 +96,10 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Perfiles que hay que abrir (lo escucha la navegación). */
     private val _profileRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val profileRequests: SharedFlow<String> = _profileRequests
+
+    /** Petición de volver a la pantalla de pestañas (p. ej. al recibir un enlace compartido). */
+    private val _homeRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val homeRequests: SharedFlow<Unit> = _homeRequests
     val prefs get() = c.prefs
     val userAgent get() = c.session.userAgent
 
@@ -124,34 +130,61 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch { c.downloadCenter.states.collect { refreshItemStates() } }
         viewModelScope.launch { c.downloadCenter.messages.collect { _messages.tryEmit(it) } }
         checkUpdates()
-        fetchXProfileIfMissing()
     }
 
     fun isLoggedInNow() = c.session.isLoggedIn()
 
+    /** Cambia a una pestaña de plataforma y carga solo sus datos bajo demanda. */
+    fun selectTab(tab: PlatformTab) {
+        if (_state.value.activeTab != tab) {
+            c.prefs.activeTab = tab.key
+            _state.update { it.copy(activeTab = tab, error = null) }
+        }
+        loadForTab(tab)
+    }
+
     fun onResume() {
-        c.session.refresh()
-        c.facebook.refresh()
-        c.x.refresh()
-        loadTray()
-        loadFbTray()
-        // Si la cuenta está vinculada pero aún no sabemos el @usuario, reintentar como mucho cada 10 min.
-        val now = System.currentTimeMillis()
-        if (c.session.isLoggedIn() && c.session.profile.value?.username == null && now - profileAttemptAt > PROFILE_RETRY_MS) {
-            profileAttemptAt = now
-            viewModelScope.launch { runCatching { c.refreshProfile() } }
+        loadForTab(_state.value.activeTab)
+    }
+
+    /** Carga perezosa: solo toca la red y la sesión de la plataforma que el usuario tiene abierta. */
+    private fun loadForTab(tab: PlatformTab) {
+        when (tab) {
+            PlatformTab.Instagram -> {
+                c.session.refresh()
+                loadTray()
+                // Si la cuenta está vinculada pero aún no sabemos el @usuario, reintentar como mucho cada 10 min.
+                val now = System.currentTimeMillis()
+                if (c.session.isLoggedIn() && c.session.profile.value?.username == null && now - profileAttemptAt > PROFILE_RETRY_MS) {
+                    profileAttemptAt = now
+                    viewModelScope.launch { runCatching { c.refreshProfile() } }
+                }
+            }
+            PlatformTab.Facebook -> {
+                c.facebook.refresh()
+                loadFbTray()
+            }
+            PlatformTab.X -> {
+                c.x.refresh()
+                fetchXProfileIfMissing()
+            }
+            PlatformTab.WhatsApp, PlatformTab.Telegram -> Unit
         }
     }
 
     fun onInput(text: String) = _state.update { it.copy(input = text, error = null) }
 
-    /** Texto compartido desde Instagram, Facebook o X ("Compartir" -> Valefor). Con el modo rápido, se descarga sin preguntar. */
+    /** Texto compartido desde Instagram, Facebook o X ("Compartir" -> Valefor). Detecta la plataforma y abre su pestaña. */
     fun onShared(text: String) {
         val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: XLinks.findUrl(text)
         if (url == null) {
-            _state.update { it.copy(error = "Lo compartido no contiene un enlace de Instagram, Facebook ni X.") }
+            val msg = "Lo compartido no contiene un enlace de Instagram, Facebook ni X."
+            _state.update { it.copy(error = msg) }
+            _messages.tryEmit(msg)
             return
         }
+        PlatformTab.forLink(url)?.let(::selectTab)
+        _homeRequests.tryEmit(Unit)
         _state.update { it.copy(input = url, clipboardSuggestion = null) }
         summon(url, autoDownload = c.prefs.quickShare)
     }
@@ -179,10 +212,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun dismissSuggestion() = _state.update { it.copy(clipboardSuggestion = null) }
 
-    /** Acepta enlaces de Instagram, Facebook y X (Twitter), y @usuario de Instagram. */
+    /** Acepta enlaces de Instagram, Facebook y X (Twitter), y @usuario de Instagram. Cambia a su pestaña automáticamente. */
     fun summon(raw: String = _state.value.input, autoDownload: Boolean = false) {
         val input = IgLinks.findUrl(raw) ?: FbLinks.findUrl(raw) ?: XLinks.findUrl(raw) ?: raw.trim()
         if (input.isBlank()) return
+        PlatformTab.forLink(input)?.let(::selectTab)
         if (XLinks.matches(input)) {
             fetch {
                 val post = c.xClient.fetch(input)
@@ -255,6 +289,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** Una publicación abierta desde un perfil o tus guardados, para elegir sus archivos sueltos. */
     fun showPost(post: IgPost) {
         summonJob?.cancel()
+        selectTab(PlatformTab.forPost(post))
         _state.update { it.copy(error = null, loading = false) }
         show(post, post.items.indices.toSet())
     }
@@ -324,6 +359,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     /** Abre las historias de una cuenta de la bandeja. */
     fun openReel(reel: StoryReel) {
+        selectTab(PlatformTab.Instagram)
         _state.update { it.copy(openingReel = reel.userId) }
         fetch { showStories(c.stories.reelStories(reel, ::progress), null) }
     }
@@ -391,7 +427,13 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         show(post, match.ifEmpty { post.items.indices.toSet() })
     }
 
-    private fun fail(message: String?) = _state.update { it.copy(loading = false, error = message ?: "Error desconocido") }
+    private fun fail(message: String?) {
+        val msg = message ?: "Error desconocido"
+        _state.update { it.copy(loading = false, error = msg) }
+        // En WhatsApp o Telegram no está la tarjeta de Invocar a la vista: avisar por snackbar.
+        val tab = _state.value.activeTab
+        if (tab == PlatformTab.WhatsApp || tab == PlatformTab.Telegram) _messages.tryEmit(msg)
+    }
 
     /** Bandeja de historias. Se recarga como mucho cada 5 minutos salvo que se pida. */
     fun loadTray(force: Boolean = false) {
@@ -628,6 +670,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     /** Abre las historias de una cuenta de la bandeja de Facebook. */
     fun openFbReel(reel: StoryReel) {
+        selectTab(PlatformTab.Facebook)
         _state.update { it.copy(openingFbReel = reel.userId) }
         fetch { showStories(c.facebookClient.reelStories(reel), null) }
     }

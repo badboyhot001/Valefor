@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 
 package io.valefor.ui.home
 
@@ -6,41 +9,46 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -48,50 +56,58 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.valefor.BuildConfig
-import io.valefor.data.Release
-import io.valefor.data.DlStatus
-import io.valefor.data.ItemState
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.foundation.combinedClickable
 import io.valefor.data.Account
+import io.valefor.data.DlStatus
 import io.valefor.data.Favorite
 import io.valefor.data.FbAccount
 import io.valefor.data.HistoryEntry
 import io.valefor.data.IgPost
+import io.valefor.data.ItemState
 import io.valefor.data.MediaItem
+import io.valefor.data.PlatformTab
 import io.valefor.data.PostKind
 import io.valefor.data.Profile
+import io.valefor.data.Release
 import io.valefor.data.StoryReel
 import io.valefor.data.XAccount
 import io.valefor.ui.components.AccountRow
 import io.valefor.ui.components.Avatar
+import io.valefor.ui.components.CreatorRow
+import io.valefor.ui.components.EmptyLoot
 import io.valefor.ui.components.FbAccountRow
-import io.valefor.ui.components.XAccountRow
 import io.valefor.ui.components.GhostButton
+import io.valefor.ui.components.HistoryThumb
+import io.valefor.ui.components.LootHeader
 import io.valefor.ui.components.NoteBox
 import io.valefor.ui.components.PrimaryButton
 import io.valefor.ui.components.SectionTitle
@@ -99,19 +115,29 @@ import io.valefor.ui.components.SigilMark
 import io.valefor.ui.components.StatusDot
 import io.valefor.ui.components.VfCard
 import io.valefor.ui.components.VfIcons
+import io.valefor.ui.components.XAccountRow
+import io.valefor.ui.components.entryKind
+import io.valefor.ui.components.historyGrid
+import io.valefor.ui.components.isInstagramHistoryOwner
+import io.valefor.ui.components.openHistoryEntry
 import io.valefor.ui.components.valeforBackdrop
+import io.valefor.ui.status.StatusTabContent
+import io.valefor.ui.status.StatusViewModel
+import io.valefor.ui.telegram.TelegramTabContent
+import io.valefor.ui.telegram.TelegramViewModel
 import io.valefor.ui.theme.Vf
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
     vm: HomeViewModel,
+    statuses: StatusViewModel,
+    telegram: TelegramViewModel,
     onLogin: () -> Unit,
     onFacebookLogin: () -> Unit,
     onXLogin: () -> Unit,
     onSettings: () -> Unit,
     onSaved: () -> Unit,
-    onStatuses: () -> Unit,
-    onTelegram: () -> Unit,
 ) {
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
@@ -126,188 +152,611 @@ fun HomeScreen(
     val profile by vm.profile.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
+
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    val listState = rememberLazyListState()
+    val activeTab = state.activeTab
+    val igList = rememberLazyListState()
+    val fbList = rememberLazyListState()
+    val xList = rememberLazyListState()
+
     var grouped by rememberSaveable { mutableStateOf(vm.prefs.lootGrouped) }
     var openCreators by remember { mutableStateOf(setOf<String>()) }
+    var showSummonSheet by rememberSaveable { mutableStateOf(false) }
+    var showTelegramLoot by rememberSaveable { mutableStateOf(false) }
+    var telegramVisited by rememberSaveable { mutableStateOf(activeTab == PlatformTab.Telegram) }
+    var telegramReload by remember { mutableIntStateOf(0) }
+    var telegramLogout by remember { mutableIntStateOf(0) }
+    var telegramStoryOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == PlatformTab.Telegram) telegramVisited = true
+    }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
-    // Al abrir algo nuevo, bajar hasta el resultado (sobre todo al tocar una historia de la bandeja).
-    val postKey = state.post?.let { "${it.kind}:${it.shortcode}" }
+    val tabHistory = remember(history, activeTab) { history.filter { PlatformTab.forHistory(it) == activeTab } }
+    val tgHistory = remember(history) { history.filter { PlatformTab.forHistory(it) == PlatformTab.Telegram } }
+
+    // Al abrir un resultado nuevo, desplazarse hasta la tarjeta de resultado en su pestaña.
+    val postKey = state.post?.let { "${it.source}:${it.kind}:${it.shortcode}" }
     LaunchedEffect(postKey) {
-        if (postKey == null) return@LaunchedEffect
-        // Orden: cabecera, [actualización], sesión IG, sesión FB, sesión X, [historias IG], [historias FB], [favoritos], [portapapeles], invocar, resultado.
-        val index = 4 + (if (state.update != null) 1 else 0) + (if (loggedIn) 1 else 0) +
-            (if (fbLoggedIn) 1 else 0) +
-            (if (loggedIn && favorites.isNotEmpty()) 1 else 0) +
-            (if (state.clipboardSuggestion != null) 1 else 0) + 1
-        listState.animateScrollToItem(index)
+        val post = state.post ?: return@LaunchedEffect
+        val targetTab = PlatformTab.forPost(post)
+        val hasUpdate = if (state.update != null) 1 else 0
+        val hasClip = if (state.clipboardSuggestion != null) 1 else 0
+        when (targetTab) {
+            PlatformTab.Instagram -> {
+                val idx = hasUpdate + 1 + (if (loggedIn) 1 else 0) + (if (loggedIn && favorites.isNotEmpty()) 1 else 0) + hasClip + 1
+                igList.animateScrollToItem(idx)
+            }
+            PlatformTab.Facebook -> {
+                val idx = hasUpdate + 1 + (if (fbLoggedIn) 1 else 0) + hasClip + 1
+                fbList.animateScrollToItem(idx)
+            }
+            PlatformTab.X -> {
+                val idx = hasUpdate + 1 + hasClip + 1
+                xList.animateScrollToItem(idx)
+            }
+            else -> Unit
+        }
+    }
+
+    val hideBottomBar = activeTab == PlatformTab.Telegram && telegramStoryOpen
+
+    if (showSummonSheet) {
+        GlobalSummonSheet(
+            state = state,
+            vm = vm,
+            onDismiss = { showSummonSheet = false },
+        )
+    }
+
+    if (showTelegramLoot) {
+        TelegramLootSheet(
+            entries = tgHistory,
+            disabled = vm.prefs.historyLimit == 0,
+            onDismiss = { showTelegramLoot = false },
+        )
     }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().valeforBackdrop(),
         containerColor = Color.Transparent,
+        topBar = {
+            PlatformTopBar(
+                activeTab = activeTab,
+                showSaved = activeTab == PlatformTab.Instagram && loggedIn,
+                hasTelegramLoot = tgHistory.isNotEmpty(),
+                onSummon = { showSummonSheet = true },
+                onSaved = onSaved,
+                onRefreshWhatsApp = statuses::refresh,
+                onTelegramLoot = { showTelegramLoot = true },
+                onRefreshTelegram = { telegramReload++ },
+                onLogoutTelegram = { telegramLogout++ },
+                onSettings = onSettings,
+            )
+        },
+        bottomBar = {
+            if (!hideBottomBar) {
+                PlatformBottomBar(
+                    activeTab = activeTab,
+                    onSelect = { tab ->
+                        if (tab == activeTab) {
+                            scope.launch {
+                                when (tab) {
+                                    PlatformTab.Instagram -> igList.animateScrollToItem(0)
+                                    PlatformTab.Facebook -> fbList.animateScrollToItem(0)
+                                    PlatformTab.X -> xList.animateScrollToItem(0)
+                                    else -> Unit
+                                }
+                            }
+                        } else {
+                            vm.selectTab(tab)
+                        }
+                    },
+                )
+            }
+        },
         snackbarHost = {
             SnackbarHost(snackbar) { data ->
                 Snackbar(data, shape = RoundedCornerShape(12.dp), containerColor = Vf.Cave, contentColor = Vf.Text, actionColor = Vf.Jade)
             }
         },
     ) { pad ->
-      Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = listState,
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = pad.calculateTopPadding() + 8.dp,
-                bottom = pad.calculateBottomPadding() + 32.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item(key = "header") { Header(onSettings, onSaved = onSaved.takeIf { loggedIn }) }
-            state.update?.let { release ->
-                item(key = "update") {
-                    UpdateCard(release, onGet = { openUrl(context, release.apkUrl) }, onDismiss = vm::dismissUpdate)
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            if (telegramVisited) {
+                val tgActive = activeTab == PlatformTab.Telegram
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(if (tgActive) 2f else -1f),
+                ) {
+                    if (tgActive && state.clipboardSuggestion != null) {
+                        Box(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            ClipboardBanner(state.clipboardSuggestion!!, onAccept = vm::acceptSuggestion, onDismiss = vm::dismissSuggestion)
+                        }
+                    }
+                    TelegramTabContent(
+                        vm = telegram,
+                        active = tgActive,
+                        reloadSignal = telegramReload,
+                        logoutSignal = telegramLogout,
+                        onStoryVisibleChange = { telegramStoryOpen = it },
+                        onSnackbar = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
                 }
             }
-            item(key = "session") {
-                SessionCard(
+
+            if (activeTab == PlatformTab.WhatsApp) {
+                Column(Modifier.fillMaxSize().zIndex(1f)) {
+                    state.clipboardSuggestion?.let { url ->
+                        Box(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            ClipboardBanner(url, onAccept = vm::acceptSuggestion, onDismiss = vm::dismissSuggestion)
+                        }
+                    }
+                    StatusTabContent(
+                        vm = statuses,
+                        history = tabHistory,
+                        historyDisabled = vm.prefs.historyLimit == 0,
+                        onSnackbar = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+                }
+            }
+
+            if (activeTab == PlatformTab.Instagram || activeTab == PlatformTab.Facebook || activeTab == PlatformTab.X) {
+                val listState = when (activeTab) {
+                    PlatformTab.Instagram -> igList
+                    PlatformTab.Facebook -> fbList
+                    else -> xList
+                }
+                PlatformFeedTab(
+                    tab = activeTab,
+                    listState = listState,
+                    state = state,
+                    vm = vm,
                     loggedIn = loggedIn,
                     profile = profile,
                     accounts = accounts,
                     activeId = activeId,
+                    fbLoggedIn = fbLoggedIn,
+                    fbAccounts = fbAccounts,
+                    activeFbId = activeFbId,
+                    xLoggedIn = xLoggedIn,
+                    xAccounts = xAccounts,
+                    activeXId = activeXId,
+                    favorites = favorites,
+                    history = tabHistory,
+                    grouped = grouped,
+                    openCreators = openCreators,
+                    onGroupedChange = {
+                        grouped = it
+                        vm.prefs.lootGrouped = it
+                    },
+                    onToggleCreator = { owner ->
+                        openCreators = if (owner in openCreators) openCreators - owner else openCreators + owner
+                    },
                     onLogin = onLogin,
-                    onAdd = { vm.addAccount(onLogin) },
-                    onSwitch = vm::switchAccount,
+                    onFacebookLogin = onFacebookLogin,
+                    onXLogin = onXLogin,
+                    context = context,
+                    modifier = Modifier.fillMaxSize().zIndex(1f),
                 )
-            }
-            item(key = "fb-session") {
-                FbSessionCard(
-                    loggedIn = fbLoggedIn,
-                    accounts = fbAccounts,
-                    activeId = activeFbId,
-                    onLogin = { vm.addFbAccount(onFacebookLogin) },
-                    onSwitch = vm::switchFbAccount,
-                )
-            }
-            item(key = "x-session") {
-                XSessionCard(
-                    loggedIn = xLoggedIn,
-                    accounts = xAccounts,
-                    activeId = activeXId,
-                    onLogin = { vm.addXAccount(onXLogin) },
-                    onSwitch = vm::switchXAccount,
-                )
-            }
-            if (loggedIn) {
-                item(key = "stories") {
-                    StoriesTrayCard(
-                        title = if (fbLoggedIn) "Historias de Instagram" else "Historias de tus seguidos",
-                        tray = state.tray,
-                        loading = state.trayLoading,
-                        error = state.trayError,
-                        openingId = state.openingReel,
-                        bulkSelected = state.bulkSelected,
-                        bulkText = state.bulkText,
-                        emptyText = "Nadie a quien sigues tiene historias ahora.",
-                        onReload = { vm.loadTray(force = true) },
-                        onOpen = vm::openReel,
-                        onToggleBulk = vm::toggleBulk,
-                        onClearBulk = vm::clearBulk,
-                        onDownloadBulk = vm::downloadBulk,
-                    )
-                }
-            }
-            if (fbLoggedIn) {
-                item(key = "fb-stories") {
-                    StoriesTrayCard(
-                        title = "Historias de Facebook",
-                        tray = state.fbTray,
-                        loading = state.fbTrayLoading,
-                        error = state.fbTrayError,
-                        openingId = state.openingFbReel,
-                        bulkSelected = state.fbBulkSelected,
-                        bulkText = state.fbBulkText,
-                        emptyText = "Nadie tiene historias activas en Facebook ahora.",
-                        onReload = { vm.loadFbTray(force = true) },
-                        onOpen = vm::openFbReel,
-                        onToggleBulk = vm::toggleFbBulk,
-                        onClearBulk = vm::clearFbBulk,
-                        onDownloadBulk = vm::downloadFbBulk,
-                    )
-                }
-            }
-            if (loggedIn && favorites.isNotEmpty()) {
-                item(key = "favorites") { FavoritesCard(favorites, state, vm) }
-            }
-            state.clipboardSuggestion?.let { url ->
-                item(key = "clip") { ClipboardBanner(url, onAccept = vm::acceptSuggestion, onDismiss = vm::dismissSuggestion) }
-            }
-            item(key = "summon") { SummonCard(state, vm) }
-            state.post?.let { post -> item(key = "post") { ResultCard(post, state, vm) } }
-            item(key = "whatsapp") { StatusEntry(onStatuses) }
-            item(key = "telegram") { TelegramEntry(onTelegram) }
-            item(key = "loot-title") {
-                LootHeader(grouped = grouped, showToggle = history.isNotEmpty()) {
-                    grouped = it
-                    vm.prefs.lootGrouped = it
-                }
-            }
-            if (history.isEmpty()) {
-                item(key = "loot-empty") { EmptyLoot(disabled = vm.prefs.historyLimit == 0) }
-            } else if (!grouped) {
-                historyGrid("recent", history, inGroup = false, context)
-            } else {
-                // Por creador: el más reciente primero; al tocarlo se despliega su cuadrícula.
-                history.groupBy { it.owner }.forEach { (owner, entries) ->
-                    val open = owner in openCreators
-                    val canOpenIg = loggedIn && isInstagramHistoryOwner(owner, entries)
-                    item(key = "creator:$owner") {
-                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { canOpenIg }) {
-                            openCreators = if (open) openCreators - owner else openCreators + owner
-                        }
-                    }
-                    if (open) historyGrid("creator:$owner", entries, inGroup = true, context)
-                }
             }
         }
-        // Banda oscura tras la barra de estado: lo que se desplaza no se mezcla con la hora y los iconos.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(Vf.Obsidian.copy(alpha = 0.94f)),
-        )
-      }
     }
 }
 
 @Composable
-private fun Header(onSettings: () -> Unit, onSaved: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        SigilMark(46.dp, glow = true)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("VALEFOR", style = MaterialTheme.typography.displaySmall, color = Vf.Text, maxLines = 1, softWrap = false)
-            Text(
-                "Centro de descargas · v${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Vf.TextDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (onSaved != null) {
-            IconButton(onClick = onSaved) {
-                Icon(VfIcons.Bookmark, contentDescription = "Tus guardados", tint = Vf.Text, modifier = Modifier.size(23.dp))
+private fun PlatformFeedTab(
+    tab: PlatformTab,
+    listState: LazyListState,
+    state: HomeUiState,
+    vm: HomeViewModel,
+    loggedIn: Boolean,
+    profile: Profile?,
+    accounts: List<Account>,
+    activeId: String?,
+    fbLoggedIn: Boolean,
+    fbAccounts: List<FbAccount>,
+    activeFbId: String?,
+    xLoggedIn: Boolean,
+    xAccounts: List<XAccount>,
+    activeXId: String?,
+    favorites: List<Favorite>,
+    history: List<HistoryEntry>,
+    grouped: Boolean,
+    openCreators: Set<String>,
+    onGroupedChange: (Boolean) -> Unit,
+    onToggleCreator: (String) -> Unit,
+    onLogin: () -> Unit,
+    onFacebookLogin: () -> Unit,
+    onXLogin: () -> Unit,
+    context: Context,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier,
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        state.update?.let { release ->
+            item(key = "update") {
+                UpdateCard(release, onGet = { openUrl(context, release.apkUrl) }, onDismiss = vm::dismissUpdate)
             }
         }
-        IconButton(onClick = onSettings) {
-            Icon(VfIcons.Gear, contentDescription = "Ajustes", tint = Vf.Text, modifier = Modifier.size(24.dp))
+        when (tab) {
+            PlatformTab.Instagram -> {
+                item(key = "ig-session") {
+                    SessionCard(
+                        loggedIn = loggedIn,
+                        profile = profile,
+                        accounts = accounts,
+                        activeId = activeId,
+                        onLogin = onLogin,
+                        onAdd = { vm.addAccount(onLogin) },
+                        onSwitch = vm::switchAccount,
+                        onRemove = vm::removeAccount,
+                    )
+                }
+                if (loggedIn) {
+                    item(key = "ig-stories") {
+                        StoriesTrayCard(
+                            title = "Historias de tus seguidos",
+                            tray = state.tray,
+                            loading = state.trayLoading,
+                            error = state.trayError,
+                            openingId = state.openingReel,
+                            bulkSelected = state.bulkSelected,
+                            bulkText = state.bulkText,
+                            emptyText = "Nadie a quien sigues tiene historias ahora.",
+                            onReload = { vm.loadTray(force = true) },
+                            onOpen = vm::openReel,
+                            onToggleBulk = vm::toggleBulk,
+                            onClearBulk = vm::clearBulk,
+                            onDownloadBulk = vm::downloadBulk,
+                        )
+                    }
+                    if (favorites.isNotEmpty()) {
+                        item(key = "ig-favorites") { FavoritesCard(favorites, state, vm) }
+                    }
+                }
+            }
+            PlatformTab.Facebook -> {
+                item(key = "fb-session") {
+                    FbSessionCard(
+                        loggedIn = fbLoggedIn,
+                        accounts = fbAccounts,
+                        activeId = activeFbId,
+                        onLogin = { vm.addFbAccount(onFacebookLogin) },
+                        onSwitch = vm::switchFbAccount,
+                        onRemove = vm::removeFbAccount,
+                    )
+                }
+                if (fbLoggedIn) {
+                    item(key = "fb-stories") {
+                        StoriesTrayCard(
+                            title = "Historias de Facebook",
+                            tray = state.fbTray,
+                            loading = state.fbTrayLoading,
+                            error = state.fbTrayError,
+                            openingId = state.openingFbReel,
+                            bulkSelected = state.fbBulkSelected,
+                            bulkText = state.fbBulkText,
+                            emptyText = "Nadie tiene historias activas en Facebook ahora.",
+                            onReload = { vm.loadFbTray(force = true) },
+                            onOpen = vm::openFbReel,
+                            onToggleBulk = vm::toggleFbBulk,
+                            onClearBulk = vm::clearFbBulk,
+                            onDownloadBulk = vm::downloadFbBulk,
+                        )
+                    }
+                }
+            }
+            PlatformTab.X -> {
+                item(key = "x-session") {
+                    XSessionCard(
+                        loggedIn = xLoggedIn,
+                        accounts = xAccounts,
+                        activeId = activeXId,
+                        onLogin = { vm.addXAccount(onXLogin) },
+                        onSwitch = vm::switchXAccount,
+                        onRemove = vm::removeXAccount,
+                    )
+                }
+            }
+            else -> Unit
+        }
+
+        state.clipboardSuggestion?.let { url ->
+            item(key = "clip") { ClipboardBanner(url, onAccept = vm::acceptSuggestion, onDismiss = vm::dismissSuggestion) }
+        }
+        item(key = "summon") { SummonCard(tab, state, vm) }
+        state.post?.takeIf { PlatformTab.forPost(it) == tab }?.let { post ->
+            item(key = "post") { ResultCard(post, state, vm) }
+        }
+
+        item(key = "loot-title") {
+            LootHeader(grouped = grouped, showToggle = history.isNotEmpty(), onChange = onGroupedChange)
+        }
+        if (history.isEmpty()) {
+            item(key = "loot-empty") { EmptyLoot(tab = tab, disabled = vm.prefs.historyLimit == 0) }
+        } else if (!grouped) {
+            historyGrid("${tab.key}:recent", history, inGroup = false, context)
+        } else {
+            history.groupBy { it.owner }.forEach { (owner, entries) ->
+                val open = owner in openCreators
+                val canOpenIg = tab == PlatformTab.Instagram && loggedIn && isInstagramHistoryOwner(owner, entries)
+                item(key = "${tab.key}:creator:$owner") {
+                    CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { canOpenIg }) {
+                        onToggleCreator(owner)
+                    }
+                }
+                if (open) historyGrid("${tab.key}:creator:$owner", entries, inGroup = true, context)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlatformTopBar(
+    activeTab: PlatformTab,
+    showSaved: Boolean,
+    hasTelegramLoot: Boolean,
+    onSummon: () -> Unit,
+    onSaved: () -> Unit,
+    onRefreshWhatsApp: () -> Unit,
+    onTelegramLoot: () -> Unit,
+    onRefreshTelegram: () -> Unit,
+    onLogoutTelegram: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().background(Vf.Obsidian.copy(alpha = 0.96f))) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(60.dp)
+                .padding(start = 16.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SigilMark(34.dp, glow = true)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(activeTab.title, style = MaterialTheme.typography.titleLarge, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "Valefor · v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Vf.TextDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onSummon) {
+                Icon(VfIcons.Summon, contentDescription = "Invocar enlace", tint = Vf.Jade, modifier = Modifier.size(22.dp))
+            }
+            if (showSaved) {
+                IconButton(onClick = onSaved) {
+                    Icon(VfIcons.Bookmark, contentDescription = "Tus guardados", tint = Vf.Text, modifier = Modifier.size(21.dp))
+                }
+            }
+            if (activeTab == PlatformTab.WhatsApp) {
+                IconButton(onClick = onRefreshWhatsApp) {
+                    Icon(VfIcons.Refresh, contentDescription = "Recargar estados", tint = Vf.TextDim, modifier = Modifier.size(20.dp))
+                }
+            }
+            if (activeTab == PlatformTab.Telegram) {
+                IconButton(onClick = onTelegramLoot) {
+                    Icon(
+                        VfIcons.Stack,
+                        contentDescription = "Botín de Telegram",
+                        tint = if (hasTelegramLoot) Vf.Jade else Vf.TextDim,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onRefreshTelegram) {
+                    Icon(VfIcons.Refresh, contentDescription = "Recargar Telegram", tint = Vf.TextDim, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onLogoutTelegram) {
+                    Icon(VfIcons.Trash, contentDescription = "Cerrar sesión de Telegram", tint = Vf.TextDim, modifier = Modifier.size(19.dp))
+                }
+            }
+            IconButton(onClick = onSettings) {
+                Icon(VfIcons.Gear, contentDescription = "Ajustes", tint = Vf.Text, modifier = Modifier.size(22.dp))
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Border.copy(alpha = 0.7f)))
+    }
+}
+
+/** Barra inferior de 5 plataformas: solo iconos, compacta y con indicador jade en la pestaña activa. */
+@Composable
+private fun PlatformBottomBar(activeTab: PlatformTab, onSelect: (PlatformTab) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Vf.Obsidian)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Border))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(58.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            PlatformTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                val shape = RoundedCornerShape(14.dp)
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(shape)
+                        .clickable { onSelect(tab) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 50.dp, height = 36.dp)
+                            .clip(shape)
+                            .background(if (selected) Vf.Jade.copy(alpha = 0.14f) else Color.Transparent)
+                            .border(
+                                width = if (selected) 1.dp else 0.dp,
+                                color = if (selected) Vf.Jade.copy(alpha = 0.35f) else Color.Transparent,
+                                shape = shape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = tabIcon(tab),
+                            contentDescription = tab.title,
+                            tint = if (selected) Vf.Jade else Vf.TextDim,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun tabIcon(tab: PlatformTab): ImageVector = when (tab) {
+    PlatformTab.Instagram -> VfIcons.Instagram
+    PlatformTab.Facebook -> VfIcons.Facebook
+    PlatformTab.X -> VfIcons.XLogo
+    PlatformTab.WhatsApp -> VfIcons.WhatsApp
+    PlatformTab.Telegram -> VfIcons.Telegram
+}
+
+/** Panel deslizable accesible desde cualquier pestaña para pegar e invocar cualquier enlace. */
+@Composable
+private fun GlobalSummonSheet(state: HomeUiState, vm: HomeViewModel, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    val focus = LocalFocusManager.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Vf.Lair,
+        contentColor = Vf.Text,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 18.dp, end = 18.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionTitle("Invocar contenido")
+            Text(
+                "Pega un enlace de Instagram, Facebook o X (o escribe @usuario). Valefor abre su pestaña automáticamente.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Vf.TextDim,
+            )
+            OutlinedTextField(
+                value = state.input,
+                onValueChange = vm::onInput,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Enlace de IG, FB, X o @usuario", color = Vf.TextMuted) },
+                leadingIcon = { Icon(VfIcons.Link, contentDescription = null, tint = Vf.TextDim, modifier = Modifier.size(20.dp)) },
+                trailingIcon = if (state.input.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { vm.onInput("") }) {
+                            Icon(VfIcons.Close, contentDescription = "Borrar", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else {
+                    null
+                },
+                shape = RoundedCornerShape(12.dp),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Vf.Jade,
+                    unfocusedBorderColor = Vf.Border,
+                    focusedContainerColor = Vf.Cave,
+                    unfocusedContainerColor = Vf.Cave,
+                    cursorColor = Vf.Jade,
+                    focusedTextColor = Vf.Text,
+                    unfocusedTextColor = Vf.Text,
+                ),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = {
+                    focus.clearFocus()
+                    vm.summon()
+                    onDismiss()
+                }),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton(
+                    "Pegar",
+                    onClick = {
+                        clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let {
+                            focus.clearFocus()
+                            vm.pasteAndSummon(it)
+                            onDismiss()
+                        }
+                    },
+                    icon = VfIcons.Paste,
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryButton(
+                    "Invocar",
+                    onClick = {
+                        focus.clearFocus()
+                        vm.summon()
+                        onDismiss()
+                    },
+                    icon = VfIcons.Summon,
+                    enabled = state.input.isNotBlank(),
+                    loading = state.loading,
+                    modifier = Modifier.weight(1.5f),
+                )
+            }
+        }
+    }
+}
+
+/** Botín reciente exclusivo de Telegram (en panel deslizable para no quitar espacio a Telegram Web). */
+@Composable
+private fun TelegramLootSheet(entries: List<HistoryEntry>, disabled: Boolean, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Vf.Lair,
+        contentColor = Vf.Text,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionTitle("Botín reciente · Telegram")
+            if (entries.isEmpty()) {
+                EmptyLoot(tab = PlatformTab.Telegram, disabled = disabled)
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(entries, key = { "tg-loot:${it.uri}" }) { entry ->
+                        HistoryThumb(
+                            entry,
+                            topLabel = entry.owner.ifBlank { entryKind(entry) },
+                        ) { openHistoryEntry(context, entry) }
+                    }
+                }
+            }
         }
     }
 }
@@ -321,10 +770,35 @@ private fun SessionCard(
     onLogin: () -> Unit,
     onAdd: () -> Unit,
     onSwitch: (String) -> Unit,
+    onRemove: (String) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Account?>(null) }
     val others = accounts.filter { it.id != activeId }
     val expired = accounts.firstOrNull { it.id == activeId }?.expired == true
+
+    removing?.let { a ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            containerColor = Vf.Lair,
+            title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
+            text = {
+                Text(
+                    "Se borra su sesión de este móvil. Para volver a usarla tendrás que entrar otra vez. Tu cuenta de Instagram no se toca.",
+                    color = Vf.TextDim,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemove(a.id)
+                    removing = null
+                    open = false
+                }) { Text("Quitar", color = Vf.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar", color = Vf.Text) } },
+        )
+    }
+
     VfCard {
         if (loggedIn) {
             Row(
@@ -374,11 +848,21 @@ private fun SessionCard(
                 PrimaryButton("Volver a entrar", onClick = onAdd, modifier = Modifier.fillMaxWidth())
             }
             if (open) {
-                others.forEach { a ->
-                    AccountRow(a, active = false, onClick = {
-                        open = false
-                        onSwitch(a.id)
-                    })
+                accounts.forEach { a ->
+                    val isActive = a.id == activeId
+                    AccountRow(
+                        a,
+                        active = isActive,
+                        onClick = if (isActive) null else ({
+                            open = false
+                            onSwitch(a.id)
+                        }),
+                        trailing = {
+                            IconButton(onClick = { removing = a }) {
+                                Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                            }
+                        },
+                    )
                 }
                 GhostButton(
                     "Añadir cuenta",
@@ -404,7 +888,18 @@ private fun SessionCard(
                 )
             } else {
                 Text("Elige una de tus cuentas vinculadas:", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
-                accounts.forEach { a -> AccountRow(a, active = false, onClick = { onSwitch(a.id) }) }
+                accounts.forEach { a ->
+                    AccountRow(
+                        a,
+                        active = false,
+                        onClick = { onSwitch(a.id) },
+                        trailing = {
+                            IconButton(onClick = { removing = a }) {
+                                Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                            }
+                        },
+                    )
+                }
             }
             PrimaryButton(
                 if (accounts.isEmpty()) "Vincular cuenta" else "Entrar con otra cuenta",
@@ -422,11 +917,36 @@ private fun FbSessionCard(
     activeId: String?,
     onLogin: () -> Unit,
     onSwitch: (String) -> Unit,
+    onRemove: (String) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<FbAccount?>(null) }
     val active = accounts.firstOrNull { it.id == activeId }
     val others = accounts.filter { it.id != activeId }
     val expired = active?.expired == true
+
+    removing?.let { a ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            containerColor = Vf.Lair,
+            title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
+            text = {
+                Text(
+                    "Se borra su sesión de Facebook de este móvil. Para volver a usarla tendrás que entrar otra vez. Tus demás cuentas no se tocan.",
+                    color = Vf.TextDim,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemove(a.id)
+                    removing = null
+                    open = false
+                }) { Text("Quitar", color = Vf.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar", color = Vf.Text) } },
+        )
+    }
+
     VfCard {
         if (loggedIn && active != null) {
             Row(
@@ -476,11 +996,21 @@ private fun FbSessionCard(
                 PrimaryButton("Volver a entrar", onClick = onLogin, modifier = Modifier.fillMaxWidth())
             }
             if (open) {
-                others.forEach { a ->
-                    FbAccountRow(a, active = false, onClick = {
-                        open = false
-                        onSwitch(a.id)
-                    })
+                accounts.forEach { a ->
+                    val isActive = a.id == activeId
+                    FbAccountRow(
+                        a,
+                        active = isActive,
+                        onClick = if (isActive) null else ({
+                            open = false
+                            onSwitch(a.id)
+                        }),
+                        trailing = {
+                            IconButton(onClick = { removing = a }) {
+                                Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                            }
+                        },
+                    )
                 }
                 GhostButton(
                     "Añadir cuenta",
@@ -506,7 +1036,18 @@ private fun FbSessionCard(
                 )
             } else {
                 Text("Elige una de tus cuentas de Facebook:", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
-                accounts.forEach { a -> FbAccountRow(a, active = false, onClick = { onSwitch(a.id) }) }
+                accounts.forEach { a ->
+                    FbAccountRow(
+                        a,
+                        active = false,
+                        onClick = { onSwitch(a.id) },
+                        trailing = {
+                            IconButton(onClick = { removing = a }) {
+                                Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                            }
+                        },
+                    )
+                }
             }
             PrimaryButton(
                 if (accounts.isEmpty()) "Entrar en Facebook" else "Entrar con otra cuenta",
@@ -524,11 +1065,36 @@ private fun XSessionCard(
     activeId: String?,
     onLogin: () -> Unit,
     onSwitch: (String) -> Unit,
+    onRemove: (String) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<XAccount?>(null) }
     val active = accounts.firstOrNull { it.id == activeId }
     val others = accounts.filter { it.id != activeId }
     val expired = active?.expired == true
+
+    removing?.let { a ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            containerColor = Vf.Lair,
+            title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
+            text = {
+                Text(
+                    "Se borra su sesión de X de este móvil. Para volver a usarla tendrás que entrar otra vez. Tus demás cuentas no se tocan.",
+                    color = Vf.TextDim,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemove(a.id)
+                    removing = null
+                    open = false
+                }) { Text("Quitar", color = Vf.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar", color = Vf.Text) } },
+        )
+    }
+
     VfCard {
         if (loggedIn && active != null) {
             Row(
@@ -578,11 +1144,21 @@ private fun XSessionCard(
                 PrimaryButton("Volver a entrar", onClick = onLogin, modifier = Modifier.fillMaxWidth())
             }
             if (open) {
-                others.forEach { a ->
-                    XAccountRow(a, active = false, onClick = {
-                        open = false
-                        onSwitch(a.id)
-                    })
+                accounts.forEach { a ->
+                    val isActive = a.id == activeId
+                    XAccountRow(
+                        a,
+                        active = isActive,
+                        onClick = if (isActive) null else ({
+                            open = false
+                            onSwitch(a.id)
+                        }),
+                        trailing = {
+                            IconButton(onClick = { removing = a }) {
+                                Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                            }
+                        },
+                    )
                 }
                 GhostButton(
                     "Añadir cuenta",
@@ -623,10 +1199,19 @@ private fun XSessionCard(
                 if (accounts.isNotEmpty()) {
                     Text("Elige una de tus cuentas de X:", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
                     accounts.forEach { a ->
-                        XAccountRow(a, active = false, onClick = {
-                            open = false
-                            onSwitch(a.id)
-                        })
+                        XAccountRow(
+                            a,
+                            active = false,
+                            onClick = {
+                                open = false
+                                onSwitch(a.id)
+                            },
+                            trailing = {
+                                IconButton(onClick = { removing = a }) {
+                                    Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
+                                }
+                            },
+                        )
                     }
                 }
                 PrimaryButton(
@@ -674,9 +1259,15 @@ private fun ClipboardBanner(url: String, onAccept: () -> Unit, onDismiss: () -> 
 }
 
 @Composable
-private fun SummonCard(state: HomeUiState, vm: HomeViewModel) {
+private fun SummonCard(tab: PlatformTab, state: HomeUiState, vm: HomeViewModel) {
     val clipboard = LocalClipboardManager.current
     val focus = LocalFocusManager.current
+    val placeholder = when (tab) {
+        PlatformTab.Instagram -> "Enlace, o @usuario para ver su perfil"
+        PlatformTab.Facebook -> "Enlace de vídeo, reel, foto o historia"
+        PlatformTab.X -> "Enlace de un post de X (Twitter)"
+        else -> "Enlace de Instagram, Facebook o X"
+    }
     VfCard {
         SectionTitle("Invocar contenido")
         OutlinedTextField(
@@ -684,7 +1275,7 @@ private fun SummonCard(state: HomeUiState, vm: HomeViewModel) {
             onValueChange = vm::onInput,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text("Enlace, o @usuario para ver su perfil", color = Vf.TextMuted) },
+            placeholder = { Text(placeholder, color = Vf.TextMuted) },
             leadingIcon = { Icon(VfIcons.Link, contentDescription = null, tint = Vf.TextDim, modifier = Modifier.size(20.dp)) },
             trailingIcon = if (state.input.isNotEmpty()) {
                 {
@@ -904,22 +1495,22 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                     .then(if (post.source == "Facebook" || post.source == "X") Modifier else Modifier.clickable { vm.requestProfile(post.owner) }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-            Avatar(post.ownerPic, 38.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (post.source == "Facebook") post.owner else "@${post.owner}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Vf.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    "${kindOf(post)} · ${HomeViewModel.files(post.items.size)} · vía ${post.source}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Vf.TextDim,
-                )
-            }
+                Avatar(post.ownerPic, 38.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (post.source == "Facebook") post.owner else "@${post.owner}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Vf.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${kindOf(post)} · ${HomeViewModel.files(post.items.size)} · vía ${post.source}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Vf.TextDim,
+                    )
+                }
             }
             IconButton(onClick = vm::clearPost) {
                 Icon(VfIcons.Close, contentDescription = "Cerrar", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
@@ -1117,262 +1708,6 @@ private fun MediaThumb(
     }
 }
 
-@Composable
-private fun EmptyLoot(disabled: Boolean) {
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        SigilMark(64.dp, alpha = 0.28f)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            if (disabled) "La lista está desactivada en Ajustes › Botín.\nLo descargado sigue yendo a la galería."
-            else "Aún no hay botín.\nComparte un enlace desde Instagram o pégalo arriba.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Vf.TextMuted,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-/** "ahora" o "3 h", igual que en las historias. */
-private fun historyAge(time: Long): String = if (System.currentTimeMillis() - time < 60_000) {
-    "ahora"
-} else {
-    DateUtils.getRelativeTimeSpanString(
-        time,
-        System.currentTimeMillis(),
-        DateUtils.MINUTE_IN_MILLIS,
-        DateUtils.FORMAT_ABBREV_RELATIVE,
-    ).toString()
-}
-
-/** El botín en cuadrícula de 3 columnas, con una fila por item() para que la lista los reutilice al desplazarse. */
-private fun LazyListScope.historyGrid(keyPrefix: String, entries: List<HistoryEntry>, inGroup: Boolean, context: Context) {
-    entries.chunked(3).forEachIndexed { i, row ->
-        item(key = "$keyPrefix:row:$i") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { e ->
-                    HistoryThumb(
-                        e,
-                        topLabel = if (inGroup) entryKind(e) else ownerLabel(e.owner, e.source),
-                        modifier = Modifier.weight(1f),
-                    ) { openEntry(context, e) }
-                }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
-
-/** Una miniatura del botín: tipo (o creador) arriba, cuándo se bajó abajo. */
-@Composable
-private fun HistoryThumb(e: HistoryEntry, topLabel: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        modifier
-            .aspectRatio(0.82f)
-            .clip(shape)
-            .background(Vf.Cave)
-            .border(1.dp, Vf.Border, shape)
-            .clickable(onClick = onClick),
-    ) {
-        AsyncImage(model = Uri.parse(e.uri), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        if (e.isVideo) {
-            Icon(
-                VfIcons.Play,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(30.dp)
-                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-                    .padding(6.dp),
-            )
-        }
-        Text(
-            topLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(6.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
-                .padding(horizontal = 6.dp, vertical = 1.dp),
-        )
-        Text(
-            historyAge(e.time),
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(6.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
-                .padding(horizontal = 6.dp, vertical = 1.dp),
-        )
-    }
-}
-
-/** Dentro de un grupo el creador ya está arriba: se muestra qué es cada archivo. */
-private fun entryKind(e: HistoryEntry): String {
-    val what = if (e.isVideo) "Vídeo" else "Foto"
-    return when {
-        "_estado_" in e.name -> "Estado · $what"
-        "_historia_" in e.name -> "Historia · $what"
-        "_destacada_" in e.name -> "Destacada · $what"
-        else -> "Publicación · $what"
-    }
-}
-
-/** Los @ de Instagram son siempre minúsculas, números, punto o guion bajo; WhatsApp y Facebook llevan mayúsculas/espacios. */
-private val igOwnerRegex = Regex("^[a-z0-9_.]{1,30}$")
-private fun isInstagramOwner(owner: String) = igOwnerRegex.matches(owner)
-
-private fun isInstagramHistoryOwner(owner: String, entries: List<HistoryEntry>): Boolean {
-    val src = entries.firstOrNull()?.source
-    if (src == "Facebook" || src == "X" || src == "WhatsApp" || src == "Telegram") return false
-    return isInstagramOwner(owner)
-}
-
-private fun ownerLabel(owner: String, source: String? = null): String = when (source) {
-    "Facebook", "WhatsApp", "Telegram" -> owner
-    "X" -> "@$owner"
-    else -> if (isInstagramOwner(owner)) "@$owner" else owner
-}
-
-/** Acceso a los estados de WhatsApp: no depende de tener cuenta de Instagram. */
-@Composable
-private fun StatusEntry(onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Vf.Lair)
-            .border(1.dp, Vf.Border, shape)
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(VfIcons.Status, contentDescription = null, tint = Vf.Jade, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Estados de WhatsApp", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
-            Text("Guarda los que ya viste, sin internet", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
-        }
-        Text("Abrir", style = MaterialTheme.typography.labelLarge, color = Vf.Jade)
-    }
-}
-
-/** Acceso a los estados (historias) de Telegram a través de Telegram Web. */
-@Composable
-private fun TelegramEntry(onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Vf.Lair)
-            .border(1.dp, Vf.Border, shape)
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(VfIcons.Status, contentDescription = null, tint = Vf.Cyan, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Estados de Telegram", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
-            Text("Abre historias en Telegram Web y guárdalas aquí", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
-        }
-        Text("Abrir", style = MaterialTheme.typography.labelLarge, color = Vf.Jade)
-    }
-}
-
-/** Título del botín con el selector Recientes / Por creador. */
-@Composable
-private fun LootHeader(grouped: Boolean, showToggle: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        SectionTitle("Botín reciente", Modifier.weight(1f))
-        if (showToggle) {
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Vf.Cave)
-                    .border(1.dp, Vf.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-            ) {
-                LootTab("Recientes", selected = !grouped) { onChange(false) }
-                LootTab("Por creador", selected = grouped) { onChange(true) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LootTab(text: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        color = if (selected) Vf.OnJade else Vf.TextDim,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) Vf.Jade else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    )
-}
-
-/** Un creador del botín: miniatura de lo último, cuántos archivos y cuándo. Al tocarlo se despliega. */
-@Composable
-private fun CreatorRow(owner: String, entries: List<HistoryEntry>, open: Boolean, onProfile: (() -> Unit)?, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    val latest = entries.first()
-    val videos = entries.count { it.isVideo }
-    val photos = entries.size - videos
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(if (open) Vf.Cave else Vf.Lair)
-            .border(1.dp, if (open) Vf.Jade.copy(alpha = 0.4f) else Vf.Border, shape)
-            .clickable(onClick = onClick)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(Vf.Cave), contentAlignment = Alignment.Center) {
-            AsyncImage(model = Uri.parse(latest.uri), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(ownerLabel(owner, latest.source), style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOfNotNull(
-                    photos.takeIf { it > 0 }?.let { if (it == 1) "1 foto" else "$it fotos" },
-                    videos.takeIf { it > 0 }?.let { if (it == 1) "1 vídeo" else "$it vídeos" },
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = Vf.TextDim,
-            )
-        }
-        Text(
-            if (open) "Ocultar" else "${entries.size}",
-            style = MaterialTheme.typography.labelLarge,
-            color = Vf.Jade,
-            modifier = Modifier.padding(start = 8.dp),
-        )
-        if (onProfile != null) {
-            IconButton(onClick = onProfile, modifier = Modifier.size(36.dp)) {
-                Icon(VfIcons.User, contentDescription = "Ver perfil de @$owner", tint = Vf.TextDim, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
-}
-
 /** Cuentas con estrella. El punto avisa de historias activas o de publicaciones que aún no viste. */
 @Composable
 private fun FavoritesCard(favorites: List<Favorite>, state: HomeUiState, vm: HomeViewModel) {
@@ -1448,19 +1783,6 @@ private fun FavoriteBubble(f: Favorite, story: Boolean, onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-private fun openEntry(context: Context, e: HistoryEntry) {
-    val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(Uri.parse(e.uri), e.mime)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "No hay app para abrir este archivo", Toast.LENGTH_SHORT).show()
-    } catch (_: SecurityException) {
-        Toast.makeText(context, "El archivo ya no está en la galería", Toast.LENGTH_SHORT).show()
     }
 }
 

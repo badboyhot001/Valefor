@@ -52,11 +52,9 @@ import io.valefor.ui.home.HomeScreen
 import io.valefor.ui.home.HomeViewModel
 import io.valefor.ui.login.LoginScreen
 import io.valefor.ui.settings.SettingsScreen
-import io.valefor.ui.status.StatusScreen
 import io.valefor.data.FacebookSession
 import io.valefor.data.XSession
 import io.valefor.ui.status.StatusViewModel
-import io.valefor.ui.telegram.TelegramScreen
 import io.valefor.ui.telegram.TelegramViewModel
 import io.valefor.ui.theme.ValeforTheme
 
@@ -185,7 +183,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Home, Login, Settings, Browse, Status, Telegram, Facebook, X }
+private enum class Screen { Home, Login, Settings, Browse, Facebook, X }
 
 @Composable
 private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel, telegram: TelegramViewModel) {
@@ -217,12 +215,20 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
             screen = Screen.Browse
         }
     }
+    // Al compartir un enlace desde otra app, volver a las pestañas si estábamos en Ajustes o un perfil.
+    LaunchedEffect(Unit) {
+        vm.homeRequests.collect {
+            screen = Screen.Home
+        }
+    }
 
     // Sin animación de fundido: en algunos móviles (MIUI/HyperOS) un WebView dentro de una capa
     // con transparencia no llega a pintarse y el login se queda en blanco.
     when (screen) {
         Screen.Home -> HomeScreen(
-            vm,
+            vm = vm,
+            statuses = statuses,
+            telegram = telegram,
             onLogin = { screen = Screen.Login },
             onFacebookLogin = {
                 fbReturn = Screen.Home
@@ -237,11 +243,7 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
                 browse.openSaved()
                 screen = Screen.Browse
             },
-            onStatuses = { screen = Screen.Status },
-            onTelegram = { screen = Screen.Telegram },
         )
-        Screen.Status -> StatusScreen(statuses, onBack = { screen = Screen.Home })
-        Screen.Telegram -> TelegramScreen(telegram, onBack = { screen = Screen.Home })
         Screen.Browse -> BrowseScreen(
             browse,
             hasStories = vm::hasStories,
@@ -268,17 +270,8 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
             },
         )
         Screen.Settings -> SettingsScreen(
-            vm,
+            vm = vm,
             onBack = { screen = Screen.Home },
-            onLogin = { screen = Screen.Login },
-            onFacebook = {
-                fbReturn = Screen.Settings
-                screen = Screen.Facebook
-            },
-            onX = {
-                xReturn = Screen.Settings
-                screen = Screen.X
-            },
         )
         Screen.Facebook -> LoginScreen(
             userAgent = vm.userAgent,

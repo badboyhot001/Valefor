@@ -64,7 +64,10 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 - `data/XSession.kt`, `data/XAccounts.kt`, `data/XLinks.kt`: sesión opcional multicuenta cifrada con `Vault` y enlaces
   `x.com`/`twitter.com`/`t.co`. `data/CookieJar.kt`: preserva las cookies de las otras dos redes al cambiar de cuenta en
   cualquiera de las tres (Instagram, Facebook y X).
-- `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantallas Home, Login (WebView) y Ajustes.
+- `data/PlatformTab.kt`: las 5 pestañas inferiores (Instagram, Facebook, X, WhatsApp y Telegram), carga perezosa por
+  plataforma, detección automática de enlaces compartidos/pegados hacia su pestaña y filtrado del botín reciente por red.
+- `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantalla principal con 5 pestañas inferiores solo con
+  iconos, botón global de Invocar (panel deslizante), gestión completa de cuentas en cada pestaña, Login (WebView) y Ajustes.
 
 ## Hoja de ruta
 
@@ -83,3 +86,6 @@ las nuevas versiones no se podrán instalar encima de la anterior.
    tarjetas de cuenta de Facebook y X en inicio, cabecera «Centro de descargas» y álbumes/publicaciones multi-foto de Facebook.
 9. ✅ Fase 9 (0.9.0): estados (historias) de Telegram mediante visor integrado de Telegram Web con captura a `DCIM/Valefor/Telegram`
    y aislamiento de `WebStorage` por origen en `CookieJar`.
+10. ✅ Fase 10 (0.10.0): navegación en 5 pestañas inferiores (solo iconos) con carga perezosa por plataforma, botín reciente
+    separado por red, acceso global a Ajustes e Invocar con salto automático al compartir/pegar enlaces, gestión/borrado de
+    cuentas directamente en cada pestaña (fuera de Ajustes) y detección reforzada de historias abiertas en Telegram Web.

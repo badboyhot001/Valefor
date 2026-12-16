@@ -52,24 +52,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import io.valefor.BuildConfig
-import io.valefor.ui.components.AccountRow
-import io.valefor.ui.components.FbAccountRow
-import io.valefor.ui.components.XAccountRow
-import io.valefor.data.Account
-import io.valefor.data.FbAccount
-import io.valefor.data.XAccount
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
 import io.valefor.data.DiagLog
-import io.valefor.ui.components.Avatar
 import io.valefor.ui.components.GhostButton
 import io.valefor.ui.components.PrimaryButton
 import io.valefor.ui.components.SectionTitle
 import io.valefor.ui.components.SigilMark
-import io.valefor.ui.components.StatusDot
 import io.valefor.ui.components.VfCard
 import io.valefor.ui.components.VfIcons
 import io.valefor.ui.components.VfTopBar
@@ -78,20 +65,8 @@ import io.valefor.ui.home.HomeViewModel
 import io.valefor.ui.theme.Vf
 
 @Composable
-fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, onFacebook: () -> Unit = {}, onX: () -> Unit = {}) {
+fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
-    val accounts by vm.accounts.collectAsStateWithLifecycle()
-    val activeId by vm.activeAccount.collectAsStateWithLifecycle()
-    var removing by remember { mutableStateOf<Account?>(null) }
-    val fbAccounts by vm.fbAccounts.collectAsStateWithLifecycle()
-    val activeFbId by vm.activeFbAccount.collectAsStateWithLifecycle()
-    val fbLoggedIn by vm.facebookLoggedIn.collectAsStateWithLifecycle()
-    var removingFb by remember { mutableStateOf<FbAccount?>(null) }
-    val xAccounts by vm.xAccounts.collectAsStateWithLifecycle()
-    val activeXId by vm.activeXAccount.collectAsStateWithLifecycle()
-    val xLoggedIn by vm.xLoggedIn.collectAsStateWithLifecycle()
-    var removingX by remember { mutableStateOf<XAccount?>(null) }
     var delay by remember { mutableFloatStateOf(vm.prefs.minDelaySec.toFloat()) }
     var clip by remember { mutableStateOf(vm.prefs.clipboardDetect) }
     var historyLimit by remember { mutableIntStateOf(vm.prefs.historyLimit) }
@@ -112,66 +87,6 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, o
             }
         },
     ) { pad ->
-        removing?.let { a ->
-            AlertDialog(
-                onDismissRequest = { removing = null },
-                containerColor = Vf.Lair,
-                title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
-                text = {
-                    Text(
-                        "Se borra su sesión de este móvil. Para volver a usarla tendrás que entrar otra vez. Tu cuenta de Instagram no se toca.",
-                        color = Vf.TextDim,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        vm.removeAccount(a.id)
-                        removing = null
-                    }) { Text("Quitar", color = Vf.Danger) }
-                },
-                dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar", color = Vf.Text) } },
-            )
-        }
-        removingFb?.let { a ->
-            AlertDialog(
-                onDismissRequest = { removingFb = null },
-                containerColor = Vf.Lair,
-                title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
-                text = {
-                    Text(
-                        "Se borra su sesión de Facebook de este móvil. Para volver a usarla tendrás que entrar otra vez. Tus cuentas de Instagram no se tocan.",
-                        color = Vf.TextDim,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        vm.removeFbAccount(a.id)
-                        removingFb = null
-                    }) { Text("Quitar", color = Vf.Danger) }
-                },
-                dismissButton = { TextButton(onClick = { removingFb = null }) { Text("Cancelar", color = Vf.Text) } },
-            )
-        }
-        removingX?.let { a ->
-            AlertDialog(
-                onDismissRequest = { removingX = null },
-                containerColor = Vf.Lair,
-                title = { Text("¿Quitar ${a.label}?", color = Vf.Text) },
-                text = {
-                    Text(
-                        "Se borra su sesión de X de este móvil. Para volver a usarla tendrás que entrar otra vez. Tus demás cuentas no se tocan.",
-                        color = Vf.TextDim,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        vm.removeXAccount(a.id)
-                        removingX = null
-                    }) { Text("Quitar", color = Vf.Danger) }
-                },
-                dismissButton = { TextButton(onClick = { removingX = null }) { Text("Cancelar", color = Vf.Text) } },
-            )
-        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -182,90 +97,6 @@ fun SettingsScreen(vm: HomeViewModel, onBack: () -> Unit, onLogin: () -> Unit, o
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            VfCard {
-                SectionTitle("Cuentas")
-                if (accounts.isEmpty()) {
-                    Text("Sin cuenta vinculada.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
-                    PrimaryButton("Vincular cuenta", onClick = onLogin, modifier = Modifier.fillMaxWidth())
-                } else {
-                    accounts.forEach { a ->
-                        val active = loggedIn && a.id == activeId
-                        AccountRow(
-                            a,
-                            active = active,
-                            onClick = if (active) null else ({ vm.switchAccount(a.id) }),
-                            trailing = {
-                                IconButton(onClick = { removing = a }) {
-                                    Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
-                                }
-                            },
-                        )
-                    }
-                    GhostButton("Añadir cuenta", onClick = { vm.addAccount(onLogin) }, icon = VfIcons.Plus, modifier = Modifier.fillMaxWidth())
-                    Text(
-                        "Toca una cuenta para usarla. Cada sesión se guarda cifrada y solo en este móvil. Quitar una cuenta borra su sesión de aquí; el botín descargado no se toca.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Vf.TextMuted,
-                    )
-                }
-            }
-
-            VfCard {
-                SectionTitle("Facebook")
-                if (fbAccounts.isEmpty()) {
-                    Text("Sin cuenta de Facebook vinculada.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
-                    PrimaryButton("Entrar en Facebook", onClick = { vm.addFbAccount(onFacebook) }, modifier = Modifier.fillMaxWidth())
-                } else {
-                    fbAccounts.forEach { a ->
-                        val active = fbLoggedIn && a.id == activeFbId
-                        FbAccountRow(
-                            a,
-                            active = active,
-                            onClick = if (active) null else ({ vm.switchFbAccount(a.id) }),
-                            trailing = {
-                                IconButton(onClick = { removingFb = a }) {
-                                    Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
-                                }
-                            },
-                        )
-                    }
-                    GhostButton("Añadir cuenta", onClick = { vm.addFbAccount(onFacebook) }, icon = VfIcons.Plus, modifier = Modifier.fillMaxWidth())
-                }
-                Text(
-                    "Web oficial de Facebook; cada sesión se guarda cifrada y solo en este móvil. Mejor con cuentas secundarias.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Vf.TextMuted,
-                )
-            }
-
-            VfCard {
-                SectionTitle("X (Twitter)")
-                if (xAccounts.isEmpty()) {
-                    Text("Sin cuenta de X vinculada. Los posts públicos funcionan sin iniciar sesión.", style = MaterialTheme.typography.bodyMedium, color = Vf.TextDim)
-                    PrimaryButton("Entrar en X", onClick = { vm.addXAccount(onX) }, modifier = Modifier.fillMaxWidth())
-                } else {
-                    xAccounts.forEach { a ->
-                        val active = xLoggedIn && a.id == activeXId
-                        XAccountRow(
-                            a,
-                            active = active,
-                            onClick = if (active) null else ({ vm.switchXAccount(a.id) }),
-                            trailing = {
-                                IconButton(onClick = { removingX = a }) {
-                                    Icon(VfIcons.Trash, contentDescription = "Quitar ${a.label}", tint = Vf.Danger, modifier = Modifier.size(19.dp))
-                                }
-                            },
-                        )
-                    }
-                    GhostButton("Añadir cuenta", onClick = { vm.addXAccount(onX) }, icon = VfIcons.Plus, modifier = Modifier.fillMaxWidth())
-                }
-                Text(
-                    "Opcional: solo hace falta para contenido sensible (+18) o cuentas privadas que sigues. Cada sesión se guarda cifrada solo en este móvil.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Vf.TextMuted,
-                )
-            }
-
             VfCard {
                 SectionTitle("Prudencia")
                 Text(

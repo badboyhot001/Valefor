@@ -79,6 +79,54 @@ object VfIcons {
     /** Estrella de invocación. */
     val Summon by lazy { icon("summon", "M12 3.2l2.3 6.3h6.6l-5.3 4 2 6.5-5.6-3.9-5.6 3.9 2-6.5-5.3-4h6.6z") }
 
+    /** Iconos de las 5 plataformas para la barra inferior (mismo trazo fino redondeado). */
+    val Instagram by lazy {
+        ImageVector.Builder("instagram", 24.dp, 24.dp, 24f, 24f).apply {
+            fun stroke(d: String, w: Float = 1.8f) = addPath(
+                pathData = addPathNodes(d),
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = w,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+            stroke("M7 3.5h10a3.5 3.5 0 0 1 3.5 3.5v10a3.5 3.5 0 0 1-3.5 3.5H7a3.5 3.5 0 0 1-3.5-3.5V7A3.5 3.5 0 0 1 7 3.5z")
+            stroke("M12 8.2a3.8 3.8 0 1 0 0 7.6a3.8 3.8 0 1 0 0-7.6z")
+            addPath(pathData = addPathNodes("M16.2 7.2a1 1 0 1 0 2 0a1 1 0 1 0-2 0"), fill = SolidColor(Color.White))
+        }.build()
+    }
+
+    val Facebook by lazy {
+        icon(
+            "facebook",
+            "M16.2 4h-2.3a4.2 4.2 0 0 0-4.2 4.2V11H7.2v3.2h2.5v6.3h3.4v-6.3h2.7l.6-3.2h-3.3V8.4c0-.9.5-1.4 1.4-1.4h1.7z",
+        )
+    }
+
+    val XLogo by lazy {
+        icon(
+            "x-logo",
+            "M4.5 4h3.8l11.2 16h-3.8z",
+            "M19 4L13.1 10.8",
+            "M10.9 13.2L5 20",
+        )
+    }
+
+    val WhatsApp by lazy {
+        icon(
+            "whatsapp",
+            "M4 20l1.1-4.1A8.2 8.2 0 1 1 8.2 18.7z",
+            "M9.2 8.8c-.4.9-.2 2.4 1.3 3.9s3 1.7 3.9 1.3l1.1-.6 1.4 1.2c.2.2.2.6 0 .8-.8.9-2.2 1.2-3.8.5-2.1-.9-4.1-2.9-5-5-.7-1.6-.4-3 .5-3.8.2-.2.6-.2.8 0l1.2 1.4z",
+        )
+    }
+
+    val Telegram by lazy {
+        icon(
+            "telegram",
+            "M20.5 4.8L3.5 11.5l5.3 1.9 8.7-5.8-6.4 7.1 6.8 5z",
+            "M8.8 13.4l1.7 5.6 2.5-2.6",
+        )
+    }
+
     val Play by lazy {
         ImageVector.Builder("play", 24.dp, 24.dp, 24f, 24f).apply {
             addPath(pathData = addPathNodes("M8 5.5v13l10.5-6.5z"), fill = SolidColor(Color.White))

@@ -5,6 +5,7 @@ package io.valefor.ui.status
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -21,10 +22,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -35,15 +34,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,80 +50,60 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import io.valefor.data.HistoryEntry
+import io.valefor.data.PlatformTab
 import io.valefor.data.WaApp
 import io.valefor.data.WaRules
 import io.valefor.data.WaStatus
+import io.valefor.ui.components.EmptyLoot
 import io.valefor.ui.components.GhostButton
+import io.valefor.ui.components.HistoryThumb
 import io.valefor.ui.components.NoteBox
 import io.valefor.ui.components.PrimaryButton
 import io.valefor.ui.components.SectionTitle
 import io.valefor.ui.components.SigilMark
 import io.valefor.ui.components.VfCard
 import io.valefor.ui.components.VfIcons
-import io.valefor.ui.components.VfTopBar
-import io.valefor.ui.components.valeforBackdrop
+import io.valefor.ui.components.entryKind
+import io.valefor.ui.components.openHistoryEntry
 import io.valefor.ui.theme.Vf
 
-/** Estados de WhatsApp: cuadrícula de los que ya viste. Tocar marca; mantener pulsado lo abre. */
+/** Pestaña de WhatsApp: cuadrícula de estados vistos + botín reciente de WhatsApp. */
 @Composable
-fun StatusScreen(vm: StatusViewModel, onBack: () -> Unit) {
+fun StatusTabContent(
+    vm: StatusViewModel,
+    history: List<HistoryEntry>,
+    historyDisabled: Boolean,
+    onSnackbar: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val snackbar = remember { SnackbarHostState() }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         vm.onAccessResult(result.data?.data)
     }
 
-    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) { vm.messages.collect { onSnackbar(it) } }
     LaunchedEffect(Unit) { vm.open() }
     // Al volver de WhatsApp (por ejemplo, tras ver más estados), recargar sin perder lo marcado.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+    BackHandler(enabled = state.selected.isNotEmpty()) { vm.selectAll(false) }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize().valeforBackdrop(),
-        containerColor = Color.Transparent,
-        topBar = { Box(Modifier.background(Vf.Obsidian)) { VfTopBar("Estados", onBack) } },
-        snackbarHost = {
-            SnackbarHost(snackbar) { data ->
-                Snackbar(data, shape = RoundedCornerShape(12.dp), containerColor = Vf.Cave, contentColor = Vf.Text, actionColor = Vf.Jade)
-            }
-        },
-        bottomBar = {
-            if (state.selected.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Vf.Obsidian)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    GhostButton("Cancelar", onClick = { vm.selectAll(false) }, icon = VfIcons.Close, modifier = Modifier.weight(1f))
-                    PrimaryButton(
-                        if (state.saving) "Guardando…" else "Guardar ${state.selected.size}",
-                        onClick = vm::saveSelected,
-                        enabled = !state.saving,
-                        icon = VfIcons.Download,
-                        modifier = Modifier.weight(1.5f),
-                    )
-                }
-            }
-        },
-    ) { pad ->
+    Box(modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = pad.calculateTopPadding() + 4.dp,
-                bottom = pad.calculateBottomPadding() + 32.dp,
+                start = 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = if (state.selected.isNotEmpty()) 88.dp else 24.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "head") {
-                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (state.apps.size > 1) AppTabs(state.apps, state.app, vm::select)
                     if (!state.hasAccess) {
                         AccessCard(state.app) {
@@ -147,7 +121,7 @@ fun StatusScreen(vm: StatusViewModel, onBack: () -> Unit) {
             when {
                 !state.hasAccess -> Unit
                 state.loading && state.items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }, key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(32.dp), color = Vf.Jade, strokeWidth = 3.dp)
                     }
                 }
@@ -171,7 +145,44 @@ fun StatusScreen(vm: StatusViewModel, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = Vf.TextMuted,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
+                    )
+                }
+            }
+
+            item(span = { GridItemSpan(maxLineSpan) }, key = "wa-loot-title") {
+                SectionTitle("Botín reciente", Modifier.padding(top = 12.dp, start = 4.dp))
+            }
+            if (history.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "wa-loot-empty") {
+                    EmptyLoot(PlatformTab.WhatsApp, disabled = historyDisabled)
+                }
+            } else {
+                items(history, key = { "wa-loot:${it.uri}" }) { entry ->
+                    HistoryThumb(
+                        entry,
+                        topLabel = entryKind(entry),
+                    ) { openHistoryEntry(context, entry) }
+                }
+            }
+        }
+
+        if (state.selected.isNotEmpty()) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Vf.Obsidian)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Border))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    GhostButton("Cancelar", onClick = { vm.selectAll(false) }, icon = VfIcons.Close, modifier = Modifier.weight(1f))
+                    PrimaryButton(
+                        if (state.saving) "Guardando…" else "Guardar ${state.selected.size}",
+                        onClick = vm::saveSelected,
+                        enabled = !state.saving,
+                        icon = VfIcons.Download,
+                        modifier = Modifier.weight(1.5f),
                     )
                 }
             }
