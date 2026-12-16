@@ -19,6 +19,8 @@ import io.valefor.data.PostKind
 import io.valefor.data.Release
 import io.valefor.data.StoryReel
 import io.valefor.data.UpdateChecker
+import io.valefor.data.XException
+import io.valefor.data.XLinks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -85,6 +87,10 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     val activeFbAccount = c.facebook.activeId
     val facebookLoggedIn = c.facebook.loggedIn
 
+    val xAccounts = c.x.accounts
+    val activeXAccount = c.x.activeId
+    val xLoggedIn = c.x.loggedIn
+
     /** Perfiles que hay que abrir (lo escucha la navegación). */
     private val _profileRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val profileRequests: SharedFlow<String> = _profileRequests
@@ -103,6 +109,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var fbTrayAttemptAt = 0L
     private var fbTrayJob: Job? = null
     private var fbBulkJob: Job? = null
+    private var xAccountJob: Job? = null
 
     init {
         // Una sola vez: lo descargado con la 0.2.0 pasa a DCIM/Valefor, donde la galería sí lo enseña.
@@ -117,6 +124,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch { c.downloadCenter.states.collect { refreshItemStates() } }
         viewModelScope.launch { c.downloadCenter.messages.collect { _messages.tryEmit(it) } }
         checkUpdates()
+        fetchXProfileIfMissing()
     }
 
     fun isLoggedInNow() = c.session.isLoggedIn()
@@ -124,6 +132,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     fun onResume() {
         c.session.refresh()
         c.facebook.refresh()
+        c.x.refresh()
         loadTray()
         loadFbTray()
         // Si la cuenta está vinculada pero aún no sabemos el @usuario, reintentar como mucho cada 10 min.
@@ -136,11 +145,11 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun onInput(text: String) = _state.update { it.copy(input = text, error = null) }
 
-    /** Texto compartido desde Instagram o Facebook ("Compartir" -> Valefor). Con el modo rápido, se descarga sin preguntar. */
+    /** Texto compartido desde Instagram, Facebook o X ("Compartir" -> Valefor). Con el modo rápido, se descarga sin preguntar. */
     fun onShared(text: String) {
-        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text)
+        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: XLinks.findUrl(text)
         if (url == null) {
-            _state.update { it.copy(error = "Lo compartido no contiene un enlace de Instagram ni de Facebook.") }
+            _state.update { it.copy(error = "Lo compartido no contiene un enlace de Instagram, Facebook ni X.") }
             return
         }
         _state.update { it.copy(input = url, clipboardSuggestion = null) }
@@ -148,14 +157,14 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun pasteAndSummon(text: String) {
-        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: text.trim()
+        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: XLinks.findUrl(text) ?: text.trim()
         _state.update { it.copy(input = url, error = null) }
         summon(url)
     }
 
     /** Enlace copiado detectado al volver a la app. Solo se propone una vez por enlace. */
     fun onClipboard(text: String) {
-        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: return
+        val url = IgLinks.findUrl(text) ?: FbLinks.findUrl(text) ?: XLinks.findUrl(text) ?: return
         if (url == c.prefs.lastClipboard) return
         c.prefs.lastClipboard = url
         if (url == _state.value.input || url == lastSummoned) return
@@ -170,10 +179,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     fun dismissSuggestion() = _state.update { it.copy(clipboardSuggestion = null) }
 
-    /** Acepta enlaces de post/reel/carrusel, historias, destacadas, /share/ y @usuario. También vídeos y fotos de Facebook. */
+    /** Acepta enlaces de Instagram, Facebook y X (Twitter), y @usuario de Instagram. */
     fun summon(raw: String = _state.value.input, autoDownload: Boolean = false) {
-        val input = IgLinks.findUrl(raw) ?: FbLinks.findUrl(raw) ?: raw.trim()
+        val input = IgLinks.findUrl(raw) ?: FbLinks.findUrl(raw) ?: XLinks.findUrl(raw) ?: raw.trim()
         if (input.isBlank()) return
+        if (XLinks.matches(input)) {
+            fetch {
+                val post = c.xClient.fetch(input)
+                lastSummoned = input
+                show(post, post.items.indices.toSet())
+                if (autoDownload) downloadSelected()
+            }
+            return
+        }
         if (FbLinks.matches(input)) {
             fetch {
                 val res = c.facebookClient.fetch(input)
@@ -336,6 +354,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 fail(e.message)
             } catch (e: FbException) {
                 if (e is FbException.NeedsLogin && c.facebook.isLoggedIn()) c.facebook.markExpired()
+                fail(e.message)
+            } catch (e: XException) {
                 fail(e.message)
             } catch (e: Exception) {
                 fail("Algo falló: ${e.message ?: e.javaClass.simpleName}")
@@ -700,6 +720,69 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 _messages.tryEmit("No se pudo cambiar de cuenta de Facebook: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    // ---- X (antes Twitter): sesión opcional multicuenta ----
+
+    fun isXLoggedIn() = c.x.isLoggedIn()
+
+    fun onXLoggedIn() {
+        c.x.refresh()
+        val name = c.x.accounts.value.firstOrNull { it.id == c.x.activeId.value }?.label
+        _messages.tryEmit(if (name != null) "Cuenta de X vinculada: $name" else "Cuenta de X vinculada")
+        fetchXProfileIfMissing()
+    }
+
+    fun switchXAccount(id: String) {
+        if (id == c.x.activeId.value) return
+        runXAccountChange {
+            val ok = c.switchXAccount(id)
+            val name = c.x.accounts.value.firstOrNull { it.id == id }?.label ?: "la cuenta"
+            _messages.tryEmit(if (ok) "Ahora usas $name en X" else "La sesión de $name caducó. Vuelve a entrar con ella.")
+            if (ok) fetchXProfileIfMissing()
+        }
+    }
+
+    fun addXAccount(onReady: () -> Unit) {
+        runXAccountChange {
+            c.startAddingXAccount()
+            onReady()
+        }
+    }
+
+    fun onXLoginClosed() {
+        runXAccountChange { c.cancelAddingXAccount() }
+    }
+
+    fun removeXAccount(id: String) {
+        runXAccountChange {
+            val name = c.x.accounts.value.firstOrNull { it.id == id }?.label ?: "La cuenta"
+            c.removeXAccount(id)
+            _messages.tryEmit("$name se quitó de este móvil.")
+        }
+    }
+
+    private fun fetchXProfileIfMissing() {
+        val id = c.x.activeId.value ?: return
+        val account = c.x.accounts.value.firstOrNull { it.id == id } ?: return
+        if (account.username != null && account.picUrl != null) return
+        viewModelScope.launch {
+            val (user, full, pic) = runCatching { c.xClient.fetchOwnProfile() }.getOrDefault(Triple(null, null, null))
+            c.x.updateProfile(id, user, full, pic)
+        }
+    }
+
+    private fun runXAccountChange(block: suspend () -> Unit) {
+        if (xAccountJob?.isActive == true) return
+        xAccountJob = viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit("No se pudo cambiar de cuenta de X: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }

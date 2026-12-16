@@ -22,6 +22,9 @@ import io.valefor.data.Throttle
 import io.valefor.data.WebBridge
 import io.valefor.data.WebGraphQlExtractor
 import io.valefor.data.WhatsAppStatuses
+import io.valefor.data.XClient
+import io.valefor.data.XPageBridge
+import io.valefor.data.XSessionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -57,6 +60,11 @@ class AppContainer(context: Context) {
     private val fbBridge = FacebookPageBridge(context.applicationContext, session.userAgent)
     val facebookClient = FacebookClient(fbBridge, fbThrottle, facebook)
 
+    val x = XSessionStore(prefs)
+    private val xThrottle = Throttle { prefs.minDelaySec * 1000L }
+    private val xBridge = XPageBridge(context.applicationContext, session.userAgent)
+    val xClient = XClient(http, xBridge, xThrottle, x)
+
     /** Valefor está a la vista (lo marca MainActivity). Si no, el final de una descarga se avisa por notificación. */
     @Volatile
     var uiVisible = false
@@ -90,8 +98,14 @@ class AppContainer(context: Context) {
     suspend fun cancelAddingFbAccount() = facebook.cancelAdding().also { resetFbBridge() }
     suspend fun removeFbAccount(id: String) = facebook.remove(id).also { resetFbBridge() }
 
+    suspend fun switchXAccount(id: String): Boolean = x.switchTo(id).also { resetXBridge() }
+    suspend fun startAddingXAccount() = x.startAdding().also { resetXBridge() }
+    suspend fun cancelAddingXAccount() = x.cancelAdding().also { resetXBridge() }
+    suspend fun removeXAccount(id: String) = x.remove(id).also { resetXBridge() }
+
     private suspend fun resetBridge() = withContext(Dispatchers.Main) { bridge.reset() }
     private suspend fun resetFbBridge() = withContext(Dispatchers.Main) { fbBridge.reset() }
+    private suspend fun resetXBridge() = withContext(Dispatchers.Main) { xBridge.reset() }
 
     private companion object {
         const val GITHUB_REPO = "badboyhot001/Valefor"

@@ -5,8 +5,8 @@
 **Responde SIEMPRE en español**: todos los mensajes al usuario, resúmenes, preguntas, avisos y descripciones de
 comandos, sin excepción y sin mezclar inglés. Solo el código, los nombres técnicos y los identificadores van en inglés.
 
-App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram y Facebook con la sesión del
-propio usuario. Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
+App Android personal (Kotlin + Jetpack Compose) para descargar contenido de Instagram, Facebook y X (antes Twitter) con
+la sesión del propio usuario. Sin anuncios, sin rastreo, sin servidores intermedios. No se publica en Play Store.
 
 ## Compilar
 
@@ -30,7 +30,8 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 - `data/ProfileParser.kt`: @usuario/foto propios sacados del HTML de `/accounts/edit/` (web_form_data ya no trae el @usuario).
 - `data/Throttle.kt`: pausa mínima + azar entre peticiones a Instagram (ajustable en la app).
 - `data/MediaDownloader.kt`: MediaStore, todo en `DCIM/Valefor` (la galería de Xiaomi esconde Pictures/Movies), sin permisos.
-  Vídeo en máxima calidad: `Dash.kt` elige del `video_dash_manifest` y se une imagen+audio con `MediaMuxer`.
+  Vídeo en máxima calidad: `Dash.kt` elige del `video_dash_manifest` (Instagram/Facebook) y `Hls.kt` lee listas HLS fMP4
+  (`.m3u8`, X); en ambos casos se une imagen+audio con `MediaMuxer` sin recodificar.
   Fecha dentro del archivo (EXIF / `Mp4Dates.kt`), porque Android ignora `DATE_TAKEN` y lo recalcula del archivo.
 - `data/DownloadCenter.kt` + `DownloadService.kt`: cola de descargas de toda la app; sigue aunque salgas, con notificación.
 - `data/StoriesRepository.kt`: historias (bandeja + `media/info` por id) y destacadas (leídas del HTML SSR de
@@ -49,8 +50,15 @@ las nuevas versiones no se podrán instalar encima de la anterior.
   desde `unified_stories_with_notes` y `unified_stories_buckets` en `<script type="application/json">`, sin reproducirlas ni
   marcarlas como vistas) y tu nombre/foto propios (`CurrentUserInitialData` + `viewer.actor.profile_picture`).
 - `data/FacebookSession.kt`, `data/FbAccounts.kt`: sesión y varias cuentas de Facebook, mismo patrón cifrado que
-  Instagram. `data/FbLinks.kt`: enlaces de `facebook.com`/`fb.watch`. `data/CookieJar.kt`: guarda las cookies de la
-  red que no es la activa al cambiar de cuenta, porque Android solo deja borrar todas las cookies de golpe.
+  Instagram. `data/FbLinks.kt`: enlaces de `facebook.com`/`fb.watch`.
+- `data/XClient.kt`, `data/XPageBridge.kt`, `data/XParsers.kt`: **todo lo que depende de X (Twitter)**.
+  Cadena de dos vías: primero el endpoint público de embeds (`cdn.syndication.twimg.com`, rápido y sin sesión) para posts
+  públicos; si el post es sensible (+18) o de una cuenta privada que sigues, pasa a `XPageBridge`, que abre la página real
+  con tu sesión, observa las fotos del post y la lista maestra HLS `.m3u8` / MP4 de `video.twimg.com` (que `Hls.kt` +
+  `MediaDownloader` unen en 1080p) y resuelve tu propio `@usuario` y foto desde `x.com/i/user/<id>`.
+- `data/XSession.kt`, `data/XAccounts.kt`, `data/XLinks.kt`: sesión opcional multicuenta cifrada con `Vault` y enlaces
+  `x.com`/`twitter.com`/`t.co`. `data/CookieJar.kt`: preserva las cookies de las otras dos redes al cambiar de cuenta en
+  cualquiera de las tres (Instagram, Facebook y X).
 - `ui/`: tema y componentes propios (ver `assets/brand/BRAND.md`), pantallas Home, Login (WebView) y Ajustes.
 
 ## Hoja de ruta
@@ -65,4 +73,7 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 6. ✅ Fase 6 (0.6.0): Facebook — varias cuentas, vídeos/reels/fotos (enlace o compartir), tu nombre y foto propios.
 7. ✅ Fase 7 (0.7.0): historias de Facebook (enlaces, tira de historias en inicio y descarga en lote sin marcar como vistas),
    nombre y foto fiables de cuentas de Facebook, destacadas de Instagram y aviso funcional de actualizaciones en Ajustes.
+8. ✅ Fase 8 (0.8.0): módulo completo de X (Twitter) con vía pública sin sesión y sesión opcional multicuenta cifrada
+   (fotos originales `name=orig`, GIFs y vídeos 1080p por MP4/HLS fMP4, incluidos posts +18 y cuentas privadas),
+   tarjetas de cuenta de Facebook y X en inicio, y cabecera «Centro de descargas».
    Pendiente: álbumes de Facebook de varias fotos (solo baja la primera).

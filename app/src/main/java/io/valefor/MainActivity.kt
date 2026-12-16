@@ -54,6 +54,7 @@ import io.valefor.ui.login.LoginScreen
 import io.valefor.ui.settings.SettingsScreen
 import io.valefor.ui.status.StatusScreen
 import io.valefor.data.FacebookSession
+import io.valefor.data.XSession
 import io.valefor.ui.status.StatusViewModel
 import io.valefor.ui.theme.ValeforTheme
 
@@ -181,11 +182,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Home, Login, Settings, Browse, Status, Facebook }
+private enum class Screen { Home, Login, Settings, Browse, Status, Facebook, X }
 
 @Composable
 private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: StatusViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
+    var fbReturn by rememberSaveable { mutableStateOf(Screen.Home) }
+    var xReturn by rememberSaveable { mutableStateOf(Screen.Home) }
     BackHandler(enabled = screen != Screen.Home) {
         when (screen) {
             Screen.Login -> {
@@ -194,7 +197,11 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
             }
             Screen.Facebook -> {
                 vm.onFacebookLoginClosed()
-                screen = Screen.Settings
+                screen = fbReturn
+            }
+            Screen.X -> {
+                vm.onXLoginClosed()
+                screen = xReturn
             }
             else -> screen = Screen.Home
         }
@@ -214,6 +221,14 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
         Screen.Home -> HomeScreen(
             vm,
             onLogin = { screen = Screen.Login },
+            onFacebookLogin = {
+                fbReturn = Screen.Home
+                screen = Screen.Facebook
+            },
+            onXLogin = {
+                xReturn = Screen.Home
+                screen = Screen.X
+            },
             onSettings = { screen = Screen.Settings },
             onSaved = {
                 browse.openSaved()
@@ -251,23 +266,44 @@ private fun ValeforRoot(vm: HomeViewModel, browse: BrowseViewModel, statuses: St
             vm,
             onBack = { screen = Screen.Home },
             onLogin = { screen = Screen.Login },
-            onFacebook = { screen = Screen.Facebook },
+            onFacebook = {
+                fbReturn = Screen.Settings
+                screen = Screen.Facebook
+            },
+            onX = {
+                xReturn = Screen.Settings
+                screen = Screen.X
+            },
         )
-        // En pruebas: sesión de Facebook en el mismo navegador interno, con varias cuentas como Instagram.
         Screen.Facebook -> LoginScreen(
             userAgent = vm.userAgent,
             isLoggedIn = vm::isFacebookLoggedIn,
             onLoggedIn = {
                 vm.onFacebookLoggedIn()
-                screen = Screen.Settings
+                screen = fbReturn
             },
             onBack = {
                 vm.onFacebookLoginClosed()
-                screen = Screen.Settings
+                screen = fbReturn
             },
             title = "Facebook",
             site = "Facebook",
             startUrl = if (FacebookSession.isLoggedIn()) FacebookSession.BASE else FacebookSession.LOGIN_URL,
+        )
+        Screen.X -> LoginScreen(
+            userAgent = vm.userAgent,
+            isLoggedIn = vm::isXLoggedIn,
+            onLoggedIn = {
+                vm.onXLoggedIn()
+                screen = xReturn
+            },
+            onBack = {
+                vm.onXLoginClosed()
+                screen = xReturn
+            },
+            title = "X (Twitter)",
+            site = "X",
+            startUrl = if (XSession.isLoggedIn()) XSession.BASE else XSession.LOGIN_URL,
         )
     }
 }

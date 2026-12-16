@@ -125,12 +125,8 @@ class FacebookSessionStore(private val prefs: Prefs) {
         if (next != null) switchTo(next.id)
     }
 
-    /** Borra Facebook del navegador interno, preservando la sesión de Instagram si la hay. */
-    private suspend fun clearBrowser() {
-        val ig = CookieJar.header(InstagramClient.BASE)
-        CookieJar.clearAll()
-        if (!ig.isNullOrBlank()) CookieJar.restore(InstagramClient.BASE, ".instagram.com", ig, setOf("sessionid"))
-    }
+    /** Borra Facebook del navegador interno, preservando las demás redes (Instagram, X). */
+    private suspend fun clearBrowser() = CookieJar.clearSite(CookieJar.Site.Facebook)
 
     private fun loadAccounts(): List<FbAccount> =
         prefs.fbAccountsSealed?.let(Vault::open)?.let(FbAccountCodec::decode).orEmpty()

@@ -99,6 +99,15 @@ class Prefs(context: Context) {
         get() = sp.getString("active_fb_account", null)
         set(v) = sp.edit { putString("active_fb_account", v) }
 
+    /** Cuentas de X (Twitter) vinculadas, cifradas con [Vault]. */
+    var xAccountsSealed: String?
+        get() = sp.getString("x_accounts", null)
+        set(v) = sp.edit { if (v == null) remove("x_accounts") else putString("x_accounts", v) }
+
+    var activeXAccount: String?
+        get() = sp.getString("active_x_account", null)
+        set(v) = sp.edit { putString("active_x_account", v) }
+
     /** Las descargas antiguas (Pictures/ y Movies/) ya se movieron a DCIM/Valefor. */
     var galleryMigrated: Boolean
         get() = sp.getBoolean("gallery_migrated", false)

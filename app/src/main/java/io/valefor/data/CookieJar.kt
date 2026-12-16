@@ -6,16 +6,30 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /**
- * Cookies del navegador interno, compartido entre Instagram y Facebook. Android solo deja borrar
+ * Cookies del navegador interno, compartido entre Instagram, Facebook y X. Android solo deja borrar
  * TODAS las cookies de golpe (no por sitio), así que al cambiar de cuenta de una red hay que guardar antes
- * las cookies de la otra y devolvérselas después. Lo usan [SessionStore] y [FacebookSessionStore], cada uno
- * preservando el dominio del otro.
+ * las cookies de las otras redes y devolvérselas después.
  */
 object CookieJar {
     private const val MAX_AGE = 365L * 24 * 3600
 
+    enum class Site(val baseUrl: String, val domain: String, val httpOnly: Set<String>) {
+        Instagram(InstagramClient.BASE, ".instagram.com", setOf("sessionid")),
+        Facebook(FacebookSession.BASE, ".facebook.com", setOf("xs", "fr", "datr")),
+        X(XSession.BASE, ".x.com", setOf("auth_token", "kdt")),
+    }
+
     fun header(baseUrl: String): String? =
         runCatching { CookieManager.getInstance().getCookie(baseUrl) }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /** Borra las cookies de [site] preservando intactas las sesiones del resto de redes. */
+    suspend fun clearSite(site: Site) {
+        val keep = Site.entries.filter { it != site }.mapNotNull { s ->
+            header(s.baseUrl)?.let { s to it }
+        }
+        clearAll()
+        for ((s, cookies) in keep) restore(s.baseUrl, s.domain, cookies, s.httpOnly)
+    }
 
     suspend fun clearAll() {
         val cm = CookieManager.getInstance()

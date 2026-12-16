@@ -57,7 +57,11 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
             val accountDir = "$DIR${safeFolder(post.owner)}/"
             val dir = if (opts.perAccountFolder) accountDir else DIR
             val resolver = context.contentResolver
-            val referer = if (post.source == "Facebook") "https://www.facebook.com/" else "${InstagramClient.BASE}/"
+            val referer = when (post.source) {
+                "Facebook" -> "https://www.facebook.com/"
+                "X" -> "https://x.com/"
+                else -> "${InstagramClient.BASE}/"
+            }
 
             // Ya descargado (en cualquiera de las dos carpetas): no se repite.
             (findExisting(collection, dir, name) ?: findExisting(collection, if (dir == DIR) accountDir else DIR, name))?.let {
@@ -76,7 +80,10 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
             try {
                 var done = false
                 val dash = item.dash
-                if (item.isVideo && dash != null && (opts.maxQuality || item.requiresDash)) {
+                if (item.isVideo && ".m3u8" in item.url) {
+                    saveHls(item.url, uri, referer, opts.maxQuality, onProgress)
+                    done = true
+                } else if (item.isVideo && dash != null && (opts.maxQuality || item.requiresDash)) {
                     val pick = Dash.best(dash, minOf(item.width, item.height).takeIf { it > 0 } ?: 0)
                     if (pick != null) {
                         done = try {
@@ -127,6 +134,61 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
         } finally {
             v.delete()
             a?.delete()
+        }
+    }
+
+    /** Baja un vídeo HLS fMP4 (como los de X: init `.mp4` + segmentos `.m4s`) y une vídeo y audio con MediaMuxer. */
+    private suspend fun saveHls(masterUrl: String, uri: Uri, referer: String, maxQuality: Boolean, onProgress: (Float) -> Unit) {
+        val masterText = fetchText(masterUrl, referer)
+        val pick = Hls.pickMaster(masterText, masterUrl, maxQuality)
+        val videoPlaylistUrl = pick?.videoPlaylist ?: masterUrl
+        val videoPlaylist = if (pick != null) fetchText(videoPlaylistUrl, referer) else masterText
+        val videoSegs = Hls.parseSegments(videoPlaylist, videoPlaylistUrl)
+        if (videoSegs.isEmpty()) throw IOException("La lista HLS del vídeo está vacía")
+
+        val audioSegs = pick?.audioPlaylist?.let { aUrl ->
+            runCatching { Hls.parseSegments(fetchText(aUrl, referer), aUrl) }.getOrNull().orEmpty()
+        }.orEmpty()
+
+        val tmp = File(context.cacheDir, "hls").apply { mkdirs() }
+        val v = File.createTempFile("vid", ".mp4", tmp)
+        val a = if (audioSegs.isNotEmpty()) File.createTempFile("aud", ".m4a", tmp) else null
+        try {
+            val totalSegs = (videoSegs.size + audioSegs.size).coerceAtLeast(1)
+            var doneSegs = 0
+            FileOutputStream(v).use { out ->
+                for (seg in videoSegs) {
+                    currentCoroutineContext().ensureActive()
+                    fetch(seg, referer, out) {}
+                    doneSegs++
+                    onProgress((doneSegs.toFloat() / totalSegs) * 0.94f)
+                }
+            }
+            if (a != null) {
+                FileOutputStream(a).use { out ->
+                    for (seg in audioSegs) {
+                        currentCoroutineContext().ensureActive()
+                        fetch(seg, referer, out) {}
+                        doneSegs++
+                        onProgress((doneSegs.toFloat() / totalSegs) * 0.94f)
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val pfd = context.contentResolver.openFileDescriptor(uri, "rwt") ?: throw IOException("No se pudo escribir el archivo")
+            pfd.use { merge(v, a, it.fileDescriptor) }
+            DiagLog.note("vídeo HLS en ${minOf(pick?.width ?: 0, pick?.height ?: 0)}p (${videoSegs.size}+${audioSegs.size} segs)")
+        } finally {
+            v.delete()
+            a?.delete()
+        }
+    }
+
+    private fun fetchText(url: String, referer: String): String {
+        val request = Request.Builder().url(url).header("Referer", referer).build()
+        http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("El servidor respondió ${resp.code}")
+            return resp.body?.string().orEmpty()
         }
     }
 
@@ -308,12 +370,16 @@ class MediaDownloader(private val context: Context, private val http: OkHttpClie
             null,
         )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(collection, c.getLong(0)) else null }
 
-    private fun imageExt(url: String): String =
-        when (val e = Uri.parse(url).path?.substringAfterLast('.', "")?.lowercase()) {
+    private fun imageExt(url: String): String {
+        val uri = Uri.parse(url)
+        val ext = uri.getQueryParameter("format")?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: uri.path?.substringAfterLast('.', "")?.lowercase()
+        return when (ext) {
             "jpeg", "jpg", null, "" -> "jpg"
-            "webp", "heic", "png" -> e
+            "webp", "heic", "png" -> ext
             else -> "jpg"
         }
+    }
 
     private companion object {
         val DIR = "${Environment.DIRECTORY_DCIM}/Valefor/"

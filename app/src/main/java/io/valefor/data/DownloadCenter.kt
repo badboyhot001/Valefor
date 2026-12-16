@@ -107,6 +107,7 @@ class DownloadCenter(
                     shortcode = item.fileKey ?: t.post.shortcode,
                     isVideo = item.isVideo,
                     time = System.currentTimeMillis(),
+                    source = t.post.source,
                 ),
             )
             synchronized(lock) { done++ }

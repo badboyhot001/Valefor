@@ -79,14 +79,18 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.combinedClickable
 import io.valefor.data.Account
 import io.valefor.data.Favorite
+import io.valefor.data.FbAccount
 import io.valefor.data.HistoryEntry
 import io.valefor.data.IgPost
 import io.valefor.data.MediaItem
 import io.valefor.data.PostKind
 import io.valefor.data.Profile
 import io.valefor.data.StoryReel
+import io.valefor.data.XAccount
 import io.valefor.ui.components.AccountRow
 import io.valefor.ui.components.Avatar
+import io.valefor.ui.components.FbAccountRow
+import io.valefor.ui.components.XAccountRow
 import io.valefor.ui.components.GhostButton
 import io.valefor.ui.components.NoteBox
 import io.valefor.ui.components.PrimaryButton
@@ -99,12 +103,25 @@ import io.valefor.ui.components.valeforBackdrop
 import io.valefor.ui.theme.Vf
 
 @Composable
-fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, onSaved: () -> Unit, onStatuses: () -> Unit) {
+fun HomeScreen(
+    vm: HomeViewModel,
+    onLogin: () -> Unit,
+    onFacebookLogin: () -> Unit,
+    onXLogin: () -> Unit,
+    onSettings: () -> Unit,
+    onSaved: () -> Unit,
+    onStatuses: () -> Unit,
+) {
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val activeId by vm.activeAccount.collectAsStateWithLifecycle()
+    val fbAccounts by vm.fbAccounts.collectAsStateWithLifecycle()
+    val activeFbId by vm.activeFbAccount.collectAsStateWithLifecycle()
+    val xAccounts by vm.xAccounts.collectAsStateWithLifecycle()
+    val activeXId by vm.activeXAccount.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
     val fbLoggedIn by vm.facebookLoggedIn.collectAsStateWithLifecycle()
+    val xLoggedIn by vm.xLoggedIn.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
@@ -121,8 +138,8 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
     val postKey = state.post?.let { "${it.kind}:${it.shortcode}" }
     LaunchedEffect(postKey) {
         if (postKey == null) return@LaunchedEffect
-        // Orden: cabecera, [actualización], sesión, [historias IG], [historias FB], [favoritos], [portapapeles], invocar, resultado.
-        val index = 2 + (if (state.update != null) 1 else 0) + (if (loggedIn) 1 else 0) +
+        // Orden: cabecera, [actualización], sesión IG, sesión FB, sesión X, [historias IG], [historias FB], [favoritos], [portapapeles], invocar, resultado.
+        val index = 4 + (if (state.update != null) 1 else 0) + (if (loggedIn) 1 else 0) +
             (if (fbLoggedIn) 1 else 0) +
             (if (loggedIn && favorites.isNotEmpty()) 1 else 0) +
             (if (state.clipboardSuggestion != null) 1 else 0) + 1
@@ -165,6 +182,24 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
                     onLogin = onLogin,
                     onAdd = { vm.addAccount(onLogin) },
                     onSwitch = vm::switchAccount,
+                )
+            }
+            item(key = "fb-session") {
+                FbSessionCard(
+                    loggedIn = fbLoggedIn,
+                    accounts = fbAccounts,
+                    activeId = activeFbId,
+                    onLogin = { vm.addFbAccount(onFacebookLogin) },
+                    onSwitch = vm::switchFbAccount,
+                )
+            }
+            item(key = "x-session") {
+                XSessionCard(
+                    loggedIn = xLoggedIn,
+                    accounts = xAccounts,
+                    activeId = activeXId,
+                    onLogin = { vm.addXAccount(onXLogin) },
+                    onSwitch = vm::switchXAccount,
                 )
             }
             if (loggedIn) {
@@ -228,8 +263,9 @@ fun HomeScreen(vm: HomeViewModel, onLogin: () -> Unit, onSettings: () -> Unit, o
                 // Por creador: el más reciente primero; al tocarlo se despliega su cuadrícula.
                 history.groupBy { it.owner }.forEach { (owner, entries) ->
                     val open = owner in openCreators
+                    val canOpenIg = loggedIn && isInstagramHistoryOwner(owner, entries)
                     item(key = "creator:$owner") {
-                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { loggedIn && isInstagramOwner(owner) }) {
+                        CreatorRow(owner, entries, open, onProfile = { vm.requestProfile(owner) }.takeIf { canOpenIg }) {
                             openCreators = if (open) openCreators - owner else openCreators + owner
                         }
                     }
@@ -256,7 +292,7 @@ private fun Header(onSettings: () -> Unit, onSaved: (() -> Unit)?) {
         Column(Modifier.weight(1f)) {
             Text("VALEFOR", style = MaterialTheme.typography.displaySmall, color = Vf.Text, maxLines = 1, softWrap = false)
             Text(
-                "Familiar de descargas · v${BuildConfig.VERSION_NAME}",
+                "Centro de descargas · v${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Vf.TextDim,
                 maxLines = 1,
@@ -310,7 +346,7 @@ private fun SessionCard(
                         StatusDot(if (expired) Vf.Danger else Vf.Success)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (expired) "Sesión caducada" else "Sesión activa · solo en este móvil",
+                            if (expired) "Instagram · sesión caducada" else "Instagram · sesión activa",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (expired) Vf.Danger else Vf.TextDim,
                         )
@@ -356,7 +392,7 @@ private fun SessionCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(Vf.Warning)
                 Spacer(Modifier.width(10.dp))
-                Text("Sin cuenta activa", style = MaterialTheme.typography.titleMedium, color = Vf.Text)
+                Text("Instagram · sin cuenta activa", style = MaterialTheme.typography.titleMedium, color = Vf.Text)
             }
             if (accounts.isEmpty()) {
                 Text(
@@ -373,6 +409,233 @@ private fun SessionCard(
                 onClick = onLogin,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+@Composable
+private fun FbSessionCard(
+    loggedIn: Boolean,
+    accounts: List<FbAccount>,
+    activeId: String?,
+    onLogin: () -> Unit,
+    onSwitch: (String) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val active = accounts.firstOrNull { it.id == activeId }
+    val others = accounts.filter { it.id != activeId }
+    val expired = active?.expired == true
+    VfCard {
+        if (loggedIn && active != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(active.picUrl, 42.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        active.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Vf.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusDot(if (expired) Vf.Danger else Vf.Success)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (expired) "Facebook · sesión caducada" else "Facebook · sesión activa",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (expired) Vf.Danger else Vf.TextDim,
+                        )
+                    }
+                }
+                Text(
+                    when {
+                        open -> "Cerrar"
+                        others.isEmpty() -> "Cuentas"
+                        else -> "Cambiar · ${accounts.size}"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Vf.Jade,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (expired) {
+                Text(
+                    "Facebook ya no acepta esta sesión (caducó o la cerraste en otro sitio). Entra otra vez con esta cuenta.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextDim,
+                )
+                PrimaryButton("Volver a entrar", onClick = onLogin, modifier = Modifier.fillMaxWidth())
+            }
+            if (open) {
+                others.forEach { a ->
+                    FbAccountRow(a, active = false, onClick = {
+                        open = false
+                        onSwitch(a.id)
+                    })
+                }
+                GhostButton(
+                    "Añadir cuenta",
+                    onClick = {
+                        open = false
+                        onLogin()
+                    },
+                    icon = VfIcons.Plus,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(Vf.Warning)
+                Spacer(Modifier.width(10.dp))
+                Text("Facebook · sin cuenta activa", style = MaterialTheme.typography.titleMedium, color = Vf.Text)
+            }
+            if (accounts.isEmpty()) {
+                Text(
+                    "Vincula una cuenta de Facebook para descargar vídeos, reels, fotos e historias. Mejor una cuenta secundaria.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextDim,
+                )
+            } else {
+                Text("Elige una de tus cuentas de Facebook:", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+                accounts.forEach { a -> FbAccountRow(a, active = false, onClick = { onSwitch(a.id) }) }
+            }
+            PrimaryButton(
+                if (accounts.isEmpty()) "Entrar en Facebook" else "Entrar con otra cuenta",
+                onClick = onLogin,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun XSessionCard(
+    loggedIn: Boolean,
+    accounts: List<XAccount>,
+    activeId: String?,
+    onLogin: () -> Unit,
+    onSwitch: (String) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val active = accounts.firstOrNull { it.id == activeId }
+    val others = accounts.filter { it.id != activeId }
+    val expired = active?.expired == true
+    VfCard {
+        if (loggedIn && active != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(active.picUrl, 42.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        active.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Vf.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusDot(if (expired) Vf.Danger else Vf.Success)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (expired) "X · sesión caducada" else "X · sesión activa",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (expired) Vf.Danger else Vf.TextDim,
+                        )
+                    }
+                }
+                Text(
+                    when {
+                        open -> "Cerrar"
+                        others.isEmpty() -> "Cuentas"
+                        else -> "Cambiar · ${accounts.size}"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Vf.Jade,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (expired) {
+                Text(
+                    "X ya no acepta esta sesión (caducó o la cerraste en otro sitio). Entra otra vez con esta cuenta.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Vf.TextDim,
+                )
+                PrimaryButton("Volver a entrar", onClick = onLogin, modifier = Modifier.fillMaxWidth())
+            }
+            if (open) {
+                others.forEach { a ->
+                    XAccountRow(a, active = false, onClick = {
+                        open = false
+                        onSwitch(a.id)
+                    })
+                }
+                GhostButton(
+                    "Añadir cuenta",
+                    onClick = {
+                        open = false
+                        onLogin()
+                    },
+                    icon = VfIcons.Plus,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusDot(Vf.TextMuted)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("X (Twitter) · opcional", style = MaterialTheme.typography.titleSmall, color = Vf.Text)
+                    Text(
+                        "Posts públicos sin cuenta · vincula una para +18 o privados",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Vf.TextDim,
+                    )
+                }
+                Text(
+                    if (open) "Cerrar" else "Entrar",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Vf.Jade,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (open) {
+                if (accounts.isNotEmpty()) {
+                    Text("Elige una de tus cuentas de X:", style = MaterialTheme.typography.bodySmall, color = Vf.TextDim)
+                    accounts.forEach { a ->
+                        XAccountRow(a, active = false, onClick = {
+                            open = false
+                            onSwitch(a.id)
+                        })
+                    }
+                }
+                PrimaryButton(
+                    if (accounts.isEmpty()) "Entrar en X" else "Entrar con otra cuenta",
+                    onClick = {
+                        open = false
+                        onLogin()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -636,7 +899,7 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                 Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
-                    .then(if (post.source == "Facebook") Modifier else Modifier.clickable { vm.requestProfile(post.owner) }),
+                    .then(if (post.source == "Facebook" || post.source == "X") Modifier else Modifier.clickable { vm.requestProfile(post.owner) }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
             Avatar(post.ownerPic, 38.dp)
@@ -891,7 +1154,7 @@ private fun LazyListScope.historyGrid(keyPrefix: String, entries: List<HistoryEn
                 row.forEach { e ->
                     HistoryThumb(
                         e,
-                        topLabel = if (inGroup) entryKind(e) else ownerLabel(e.owner),
+                        topLabel = if (inGroup) entryKind(e) else ownerLabel(e.owner, e.source),
                         modifier = Modifier.weight(1f),
                     ) { openEntry(context, e) }
                 }
@@ -968,7 +1231,17 @@ private fun entryKind(e: HistoryEntry): String {
 private val igOwnerRegex = Regex("^[a-z0-9_.]{1,30}$")
 private fun isInstagramOwner(owner: String) = igOwnerRegex.matches(owner)
 
-private fun ownerLabel(owner: String) = if (isInstagramOwner(owner)) "@$owner" else owner
+private fun isInstagramHistoryOwner(owner: String, entries: List<HistoryEntry>): Boolean {
+    val src = entries.firstOrNull()?.source
+    if (src == "Facebook" || src == "X" || src == "WhatsApp") return false
+    return isInstagramOwner(owner)
+}
+
+private fun ownerLabel(owner: String, source: String? = null): String = when (source) {
+    "Facebook", "WhatsApp" -> owner
+    "X" -> "@$owner"
+    else -> if (isInstagramOwner(owner)) "@$owner" else owner
+}
 
 /** Acceso a los estados de WhatsApp: no depende de tener cuenta de Instagram. */
 @Composable
@@ -1050,7 +1323,7 @@ private fun CreatorRow(owner: String, entries: List<HistoryEntry>, open: Boolean
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(ownerLabel(owner), style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ownerLabel(owner, latest.source), style = MaterialTheme.typography.titleSmall, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
                     photos.takeIf { it > 0 }?.let { if (it == 1) "1 foto" else "$it fotos" },

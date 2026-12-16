@@ -148,6 +148,7 @@ class StatusViewModel(private val c: AppContainer) : ViewModel() {
                             shortcode = "wa:${item.name}",
                             isVideo = item.isVideo,
                             time = System.currentTimeMillis(),
+                            source = "WhatsApp",
                         ),
                     )
                     ok++

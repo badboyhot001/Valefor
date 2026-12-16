@@ -16,6 +16,7 @@ data class HistoryEntry(
     val shortcode: String,
     val isVideo: Boolean,
     val time: Long,
+    val source: String? = null,
 )
 
 /**
@@ -60,6 +61,7 @@ class HistoryStore(context: Context, private val limit: () -> Int) {
                 shortcode = it.optString("code"),
                 isVideo = it.optBoolean("video"),
                 time = it.optLong("time"),
+                source = it.str("source"),
             )
         }
     }.getOrDefault(emptyList()).take(limit())
@@ -67,10 +69,10 @@ class HistoryStore(context: Context, private val limit: () -> Int) {
     private fun save() {
         val arr = JSONArray()
         _entries.value.forEach {
-            arr.put(
-                JSONObject().put("uri", it.uri).put("name", it.name).put("mime", it.mime).put("owner", it.owner)
-                    .put("code", it.shortcode).put("video", it.isVideo).put("time", it.time),
-            )
+            val obj = JSONObject().put("uri", it.uri).put("name", it.name).put("mime", it.mime).put("owner", it.owner)
+                .put("code", it.shortcode).put("video", it.isVideo).put("time", it.time)
+            if (it.source != null) obj.put("source", it.source)
+            arr.put(obj)
         }
         runCatching { file.writeText(arr.toString()) }
     }
