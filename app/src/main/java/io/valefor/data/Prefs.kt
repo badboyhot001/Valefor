@@ -79,6 +79,16 @@ class Prefs(context: Context) {
         get() = sp.getString("cached_update", null)
         set(v) = sp.edit { if (v == null) remove("cached_update") else putString("cached_update", v) }
 
+    /** Cuentas de Instagram buscadas manualmente en historias (JSON, ver [StorySuggestions]). */
+    var manualStoryCreators: String?
+        get() = sp.getString("manual_story_creators", null)
+        set(v) = sp.edit { if (v == null) remove("manual_story_creators") else putString("manual_story_creators", v) }
+
+    /** Cuentas vistas anteriormente en la bandeja de Instagram para autocompletar búsquedas (JSON). */
+    var seenStoryCreators: String?
+        get() = sp.getString("seen_story_creators", null)
+        set(v) = sp.edit { if (v == null) remove("seen_story_creators") else putString("seen_story_creators", v) }
+
     /** Ya se pidió el permiso de notificaciones (Android 13+): no se insiste. */
     var notificationsAsked: Boolean
         get() = sp.getBoolean("notif_asked", false)

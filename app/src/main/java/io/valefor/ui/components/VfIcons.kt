@@ -39,6 +39,13 @@ object VfIcons {
 
     val Download by lazy { icon("download", "M12 3.5v11.5", "M7 10l5 5 5-5", "M5 20h14") }
     val Paste by lazy { icon("paste", "M9 3.5h6v3H9z", "M9 5H6.5v15.5h11V5H15", "M9.5 11h5", "M9.5 15h5") }
+    val Copy by lazy {
+        icon(
+            "copy",
+            "M9 8.5h10a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 20V10A1.5 1.5 0 0 1 9 8.5z",
+            "M5.5 15.5H5A1.5 1.5 0 0 1 3.5 14V5A1.5 1.5 0 0 1 5 3.5h9A1.5 1.5 0 0 1 15.5 5v.5",
+        )
+    }
     val Link by lazy {
         icon(
             "link",

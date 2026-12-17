@@ -91,7 +91,9 @@ las nuevas versiones no se podrán instalar encima de la anterior.
 10. ✅ Fase 10 (0.10.0): navegación en 5 pestañas inferiores (solo iconos) con carga perezosa por plataforma, botín reciente
     separado por red, acceso global a Ajustes e Invocar con salto automático al compartir/pegar enlaces, gestión/borrado de
     cuentas directamente en cada pestaña (fuera de Ajustes) y detección reforzada de historias abiertas en Telegram Web.
-11. ✅ Fase 11 (0.11.0): historias completas del creador al compartir una historia de Instagram (SSR + bandeja actualizada +
-    respaldo `reels_media`), buscador de creadores en las bandejas de historias de seguidos (Instagram y Facebook) y
-    detección automática de nuevas versiones al acceder a la app con aviso inicial, alerta discreta en la barra superior y
-    actualización directa del APK desde la propia app.
+11. ✅ Fase 11 (0.11.0–0.11.1): historias completas del creador al compartir una historia de Instagram (SSR + bandeja
+    actualizada + respaldo `reels_media`), buscador de creadores en las bandejas de historias de seguidos (Instagram y
+    Facebook) con consulta directa de historias fuera de las 120 de la bandeja, memoria local y sugerencias de cuentas
+    buscadas (`KnownCreators.kt`), copiado de texto incluyendo `@creador` y botón rápido de copiar `@creador` en todas
+    las pestañas (`PostCopy.kt`), y detección automática de nuevas versiones al acceder a la app con aviso inicial,
+    alerta discreta en la barra superior y actualización directa del APK desde la propia app.

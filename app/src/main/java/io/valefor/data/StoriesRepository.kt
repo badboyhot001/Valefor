@@ -21,7 +21,11 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
     /** Cuentas que sigues con historias activas, con los ids de cada historia. */
     suspend fun tray(): List<StoryReel> {
         requireLogin()
-        return MediaParsers.trayReels(ig.getJson("$BASE/api/v1/feed/reels_tray/"))
+        val json = ig.getJson("$BASE/api/v1/feed/reels_tray/")
+        val rawCount = json.optJSONArray("tray")?.length() ?: 0
+        val reels = MediaParsers.trayReels(json)
+        DiagLog.note("tray: ${reels.size}/$rawCount cuentas")
+        return reels
     }
 
     /**
@@ -31,7 +35,7 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
     suspend fun reelStories(reel: StoryReel, onProgress: (Int, Int) -> Unit = { _, _ -> }): IgPost {
         requireLogin()
         if (reel.mediaIds.isEmpty() || (reel.count > 0 && reel.mediaIds.size < reel.count)) {
-            storyFromPage(reel.username, reel.userId, null)?.let { pagePost ->
+            storyFromPage(reel.username, reel.userId, null).post?.let { pagePost ->
                 if (pagePost.items.size >= reel.mediaIds.size && pagePost.items.isNotEmpty()) return pagePost
             }
         }
@@ -66,7 +70,8 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
         val cachedReel = findReel(cachedTray, username, null)
 
         // 1) Página SSR de historias: 1 sola petición, trae todas las historias activas incluso si no sigues al creador.
-        val pagePost = storyFromPage(username, cachedReel?.userId, storyPk)
+        val pageRes = storyFromPage(username, cachedReel?.userId, storyPk)
+        val pagePost = pageRes.post
         if (pagePost != null && pagePost.items.isNotEmpty()) {
             val trayHasMore = cachedReel != null && cachedReel.mediaIds.size > pagePost.items.size
             if (!trayHasMore) {
@@ -106,7 +111,7 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
                         if (post.items.isNotEmpty()) return post
                     }
                     if (realUsername != null && !realUsername.equals(username, ignoreCase = true)) {
-                        storyFromPage(realUsername, ownerId, storyPk)?.takeIf { it.items.isNotEmpty() }?.let { post ->
+                        storyFromPage(realUsername, ownerId, storyPk).post?.takeIf { it.items.isNotEmpty() }?.let { post ->
                             return MediaParsers.mergeStoryItem(post, singleItem)
                         }
                     }
@@ -124,8 +129,10 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
                 )
             }
         } else {
-            // Enlace /stories/<usuario>/ sin pk: probar reels_media si conocemos su userId.
-            val uid = reel?.userId ?: ig.lookupUser(username)?.let { it.str("pk") ?: it.str("pk_id") ?: it.str("id") }
+            // Enlace /stories/<usuario>/ sin pk: probar reels_media usando el userId sacado del HTML o del perfil.
+            val uid = reel?.userId
+                ?: pageRes.resolvedUserId
+                ?: ig.lookupUser(username)?.let { it.str("pk") ?: it.str("pk_id") ?: it.str("id") }
             if (uid != null) {
                 reelsMediaFallback(uid, username)?.let { return it }
             }
@@ -158,7 +165,9 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
         )
     }
 
-    private suspend fun storyFromPage(username: String, userId: String?, storyPk: String?): IgPost? {
+    private data class PageStoryResult(val post: IgPost?, val resolvedUserId: String?)
+
+    private suspend fun storyFromPage(username: String, userId: String?, storyPk: String?): PageStoryResult {
         val encUser = URLEncoder.encode(username, "UTF-8")
         val urls = if (storyPk != null) {
             listOf("$BASE/stories/$encUser/", "$BASE/stories/$encUser/$storyPk/")
@@ -166,6 +175,7 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
             listOf("$BASE/stories/$encUser/")
         }
         var best: IgPost? = null
+        var resolvedUid: String? = userId
         for (url in urls) {
             val html = try {
                 ig.getPage(url)
@@ -174,7 +184,16 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
             } catch (e: IgException.Parse) {
                 null
             } ?: continue
-            val node = ProfileParser.storyReel(html, username, userId, storyPk) ?: continue
+            if (resolvedUid == null) {
+                resolvedUid = ProfileParser.user(html, username)?.pk
+            }
+            val node = ProfileParser.storyReel(html, username, resolvedUid, storyPk)
+            if (node == null) {
+                val hasConn = "xdt_api__v1__feed__reels_media__connection" in html
+                val hasMedia = "xdt_api__v1__feed__reels_media" in html
+                DiagLog.note("storyPage @$username sin nodo (conn=$hasConn, media=$hasMedia, uid=$resolvedUid)")
+                continue
+            }
             var post = MediaParsers.storyReel(node, PostKind.Stories, SOURCE)
             if (post.owner == "instagram") {
                 val fixed = post.ownerId?.let { ProfileParser.fromEditPage(html, it) }
@@ -188,10 +207,10 @@ class StoriesRepository(private val ig: InstagramClient, private val session: Se
                 best = post
             }
             if (best != null && (best.items.size > 1 || storyPk == null || best.items.any { it.id == storyPk })) {
-                return best
+                return PageStoryResult(best, resolvedUid)
             }
         }
-        return best
+        return PageStoryResult(best, resolvedUid)
     }
 
     private suspend fun ensureSharedIncluded(post: IgPost, storyPk: String?): IgPost {

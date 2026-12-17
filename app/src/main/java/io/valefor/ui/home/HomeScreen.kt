@@ -92,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.valefor.BuildConfig
 import io.valefor.data.Account
+import io.valefor.data.CreatorSuggestion
 import io.valefor.data.DlStatus
 import io.valefor.data.Favorite
 import io.valefor.data.FbAccount
@@ -100,11 +101,13 @@ import io.valefor.data.IgPost
 import io.valefor.data.ItemState
 import io.valefor.data.MediaItem
 import io.valefor.data.PlatformTab
+import io.valefor.data.PostCopy
 import io.valefor.data.PostKind
 import io.valefor.data.Profile
 import io.valefor.data.Release
 import io.valefor.data.StoryFilter
 import io.valefor.data.StoryReel
+import io.valefor.data.StorySuggestions
 import io.valefor.data.XAccount
 import io.valefor.ui.components.AccountRow
 import io.valefor.ui.components.Avatar
@@ -425,6 +428,9 @@ private fun PlatformFeedTab(
                 }
                 if (loggedIn) {
                     item(key = "ig-stories") {
+                        val igHistoryOwners = remember(history) {
+                            history.map { it.owner }.distinctBy { it.lowercase() }
+                        }
                         StoriesTrayCard(
                             title = "Historias de tus seguidos",
                             tray = state.tray,
@@ -436,6 +442,18 @@ private fun PlatformFeedTab(
                             bulkText = state.bulkText,
                             emptyText = "Nadie a quien sigues tiene historias ahora.",
                             onQueryChange = vm::onTrayQuery,
+                            onSearchDirect = vm::openDirectStories,
+                            suggestionsFor = { q, visible ->
+                                StorySuggestions.suggest(
+                                    query = q,
+                                    manual = state.manualCreators,
+                                    favorites = favorites,
+                                    historyOwners = igHistoryOwners,
+                                    seenTray = state.seenCreators,
+                                    visibleInTray = visible,
+                                )
+                            },
+                            onForgetSuggestion = vm::forgetManualCreator,
                             onReload = { vm.loadTray(force = true) },
                             onOpen = vm::openReel,
                             onToggleBulk = vm::toggleBulk,
@@ -1450,6 +1468,9 @@ private fun StoriesTrayCard(
     bulkText: String?,
     emptyText: String,
     onQueryChange: (String) -> Unit,
+    onSearchDirect: ((String) -> Unit)? = null,
+    suggestionsFor: ((String, Set<String>) -> List<CreatorSuggestion>)? = null,
+    onForgetSuggestion: ((String) -> Unit)? = null,
     onReload: () -> Unit,
     onOpen: (StoryReel) -> Unit,
     onToggleBulk: (StoryReel) -> Unit,
@@ -1458,6 +1479,11 @@ private fun StoriesTrayCard(
 ) {
     val selecting = bulkSelected.isNotEmpty()
     val filtered = remember(tray, query) { StoryFilter.filter(tray, query) }
+    val visibleUsernames = remember(filtered) { filtered.mapTo(mutableSetOf()) { it.username } }
+    val suggestions = suggestionsFor?.invoke(query, visibleUsernames).orEmpty()
+    val directUser = remember(query, onSearchDirect) {
+        if (onSearchDirect == null) null else StorySuggestions.cleanUsername(query)
+    }
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle(title, Modifier.weight(1f))
@@ -1469,13 +1495,38 @@ private fun StoriesTrayCard(
                 }
             }
         }
-        if (tray.isNotEmpty()) {
+        if (tray.isNotEmpty() || onSearchDirect != null) {
             StorySearchBar(
                 query = query,
                 matchCount = filtered.size,
                 totalCount = tray.size,
                 onQueryChange = onQueryChange,
+                onSubmit = {
+                    if (filtered.isEmpty() && onSearchDirect != null) {
+                        val exact = directUser?.let { u -> suggestions.firstOrNull { it.username.equals(u, ignoreCase = true) } }
+                        val target = exact?.username ?: suggestions.singleOrNull()?.username ?: directUser
+                        if (target != null) onSearchDirect(target)
+                    }
+                },
             )
+        }
+        if (suggestions.isNotEmpty() && onSearchDirect != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (query.isBlank()) "Buscadas recientemente" else "Sugerencias guardadas",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Vf.TextMuted,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(suggestions, key = { "sug:${it.username.lowercase()}" }) { s ->
+                        CreatorSuggestionChip(
+                            suggestion = s,
+                            onClick = { onSearchDirect(s.username) },
+                            onRemove = if (s.removable && onForgetSuggestion != null) ({ onForgetSuggestion(s.username) }) else null,
+                        )
+                    }
+                }
+            }
         }
         when {
             error != null && tray.isEmpty() ->
@@ -1483,12 +1534,29 @@ private fun StoriesTrayCard(
             tray.isEmpty() && !loading ->
                 Text(emptyText, style = MaterialTheme.typography.bodySmall, color = Vf.TextMuted)
             tray.isEmpty() -> Spacer(Modifier.height(78.dp))
-            filtered.isEmpty() ->
-                Text(
-                    "No hay historias de «${query.trim()}».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Vf.TextMuted,
-                )
+            filtered.isEmpty() -> {
+                val showDirectButton = directUser != null && onSearchDirect != null &&
+                    suggestions.none { it.username.equals(directUser, ignoreCase = true) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        when {
+                            suggestions.isNotEmpty() -> "No está en las ${tray.size} cuentas de la bandeja. Toca una sugerencia arriba o busca manualmente."
+                            directUser != null -> "«$directUser» no aparece entre las ${tray.size} cuentas de la bandeja."
+                            else -> "No hay historias de «${query.trim()}»."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Vf.TextMuted,
+                    )
+                    if (showDirectButton) {
+                        GhostButton(
+                            "Buscar historias de @$directUser",
+                            onClick = { onSearchDirect!!(directUser!!) },
+                            icon = VfIcons.Search,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(filtered, key = { it.userId }) { reel ->
                     StoryBubble(
@@ -1527,11 +1595,52 @@ private fun StoriesTrayCard(
 }
 
 @Composable
+private fun CreatorSuggestionChip(
+    suggestion: CreatorSuggestion,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(Vf.Cave)
+            .border(1.dp, Vf.Jade.copy(alpha = 0.35f), shape)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = if (onRemove != null) 4.dp else 10.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(VfIcons.Search, contentDescription = null, tint = Vf.Jade, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "@${suggestion.username}",
+            style = MaterialTheme.typography.labelMedium,
+            color = Vf.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (onRemove != null) {
+            Spacer(Modifier.width(2.dp))
+            Box(
+                Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(VfIcons.Close, contentDescription = "Olvidar @${suggestion.username}", tint = Vf.TextDim, modifier = Modifier.size(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun StorySearchBar(
     query: String,
     matchCount: Int,
     totalCount: Int,
     onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit = {},
 ) {
     val shape = RoundedCornerShape(10.dp)
     val focus = LocalFocusManager.current
@@ -1569,7 +1678,10 @@ private fun StorySearchBar(
                 textStyle = MaterialTheme.typography.bodySmall.copy(color = Vf.Text),
                 cursorBrush = SolidColor(Vf.Jade),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                keyboardActions = KeyboardActions(onSearch = {
+                    focus.clearFocus()
+                    onSubmit()
+                }),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1648,6 +1760,9 @@ private fun StoryBubble(
 
 @Composable
 private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
+    val clipboard = LocalClipboardManager.current
+    val ctx = LocalContext.current
+    val creatorHandle = PostCopy.creatorHandle(post.owner, post.source)
     VfCard(accent = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -1674,13 +1789,19 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                     )
                 }
             }
+            if (creatorHandle != null) {
+                IconButton(onClick = {
+                    clipboard.setText(AnnotatedString(creatorHandle))
+                    Toast.makeText(ctx, "$creatorHandle copiado", Toast.LENGTH_SHORT).show()
+                }) {
+                    Icon(VfIcons.Copy, contentDescription = "Copiar $creatorHandle", tint = Vf.Jade, modifier = Modifier.size(18.dp))
+                }
+            }
             IconButton(onClick = vm::clearPost) {
                 Icon(VfIcons.Close, contentDescription = "Cerrar", tint = Vf.TextDim, modifier = Modifier.size(18.dp))
             }
         }
         post.caption?.let {
-            val clipboard = LocalClipboardManager.current
-            val ctx = LocalContext.current
             Text(
                 if (post.kind == PostKind.Highlight) "«$it»" else it,
                 style = MaterialTheme.typography.bodySmall,
@@ -1689,6 +1810,7 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                 overflow = TextOverflow.Ellipsis,
             )
             if (post.kind == PostKind.Post) {
+                val copyPayload = PostCopy.textWithCreator(post) ?: it
                 Text(
                     "Copiar texto",
                     color = Vf.Jade,
@@ -1696,8 +1818,9 @@ private fun ResultCard(post: IgPost, state: HomeUiState, vm: HomeViewModel) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            clipboard.setText(AnnotatedString(it))
-                            Toast.makeText(ctx, "Texto copiado", Toast.LENGTH_SHORT).show()
+                            clipboard.setText(AnnotatedString(copyPayload))
+                            val msg = if (creatorHandle != null) "Texto y $creatorHandle copiados" else "Texto copiado"
+                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                         }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 )

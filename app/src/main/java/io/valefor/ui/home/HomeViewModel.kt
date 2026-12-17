@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.valefor.AppContainer
 import io.valefor.BuildConfig
 import io.valefor.ValeforApp
+import io.valefor.data.CreatorSuggestion
 import io.valefor.data.DownloadCenter
 import io.valefor.data.FbException
 import io.valefor.data.FbLinks
@@ -21,6 +22,7 @@ import io.valefor.data.PlatformTab
 import io.valefor.data.PostKind
 import io.valefor.data.Release
 import io.valefor.data.StoryReel
+import io.valefor.data.StorySuggestions
 import io.valefor.data.UpdateChecker
 import io.valefor.data.XException
 import io.valefor.data.XLinks
@@ -62,6 +64,10 @@ data class HomeUiState(
     val trayLoadedAt: Long = 0,
     /** Filtro de búsqueda de creador en las historias de Instagram. */
     val trayQuery: String = "",
+    /** Cuentas buscadas manualmente en historias de Instagram (recordadas para sugerirlas). */
+    val manualCreators: List<String> = emptyList(),
+    /** Cuentas vistas antes en la bandeja de Instagram para autocompletar búsquedas. */
+    val seenCreators: List<CreatorSuggestion> = emptyList(),
     /** Cuenta de la bandeja que se está abriendo (para marcar su círculo). */
     val openingReel: String? = null,
     /** Avance mientras se invoca, p. ej. "Historia 3 de 9…". */
@@ -91,7 +97,13 @@ data class HomeUiState(
 )
 
 class HomeViewModel(private val c: AppContainer) : ViewModel() {
-    private val _state = MutableStateFlow(HomeUiState(activeTab = PlatformTab.fromKey(c.prefs.activeTab)))
+    private val _state = MutableStateFlow(
+        HomeUiState(
+            activeTab = PlatformTab.fromKey(c.prefs.activeTab),
+            manualCreators = StorySuggestions.decodeManual(c.prefs.manualStoryCreators),
+            seenCreators = StorySuggestions.decodeSeen(c.prefs.seenStoryCreators),
+        ),
+    )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -306,6 +318,9 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                         refreshTray = ::refreshTrayNow,
                         onProgress = ::progress,
                     )
+                    if (post.items.isNotEmpty() && post.owner != "instagram") {
+                        rememberManualCreator(post.owner)
+                    }
                     showStories(post, link.storyPk)
                 }
                 is IgLinks.Link.Highlight -> {
@@ -314,6 +329,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 }
                 is IgLinks.Link.Profile -> {
                     lastSummoned = input
+                    rememberManualCreator(link.username)
                     _profileRequests.tryEmit(link.username)
                     return@fetch
                 }
@@ -328,7 +344,9 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     /** Abre el perfil de una cuenta (12 últimas publicaciones). */
     fun requestProfile(username: String) {
-        _profileRequests.tryEmit(username.removePrefix("@"))
+        val clean = username.removePrefix("@")
+        rememberManualCreator(clean)
+        _profileRequests.tryEmit(clean)
     }
 
     /** Una publicación abierta desde un perfil o tus guardados, para elegir sus archivos sueltos. */
@@ -342,14 +360,43 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     /** La cuenta tiene historias activas en tu bandeja. */
     fun hasStories(username: String): Boolean = _state.value.tray.any { it.username.equals(username, ignoreCase = true) }
 
-    /** Historias de una cuenta de la bandeja, buscada por su @usuario. */
+    /** Historias de una cuenta: usa la bandeja si está ahí, o consulta directamente Instagram si quedó fuera de los 120. */
     fun openStoriesOf(username: String) {
-        val reel = _state.value.tray.firstOrNull { it.username.equals(username, ignoreCase = true) }
-        if (reel == null) {
-            _messages.tryEmit("@$username no tiene historias activas ahora.")
-            return
+        val clean = username.trim().removePrefix("@").trim()
+        if (clean.isEmpty()) return
+        val reel = _state.value.tray.firstOrNull { it.username.equals(clean, ignoreCase = true) }
+        if (reel != null) openReel(reel) else openDirectStories(clean)
+    }
+
+    /** Busca directamente las historias activas de @usuario aunque no figure en los 120 de la bandeja. */
+    fun openDirectStories(username: String) {
+        val clean = StorySuggestions.cleanUsername(username) ?: return
+        rememberManualCreator(clean)
+        summon("https://www.instagram.com/stories/$clean/")
+    }
+
+    fun forgetManualCreator(username: String) {
+        val next = StorySuggestions.forgetManual(_state.value.manualCreators, username)
+        c.prefs.manualStoryCreators = StorySuggestions.encodeManual(next)
+        _state.update { it.copy(manualCreators = next) }
+    }
+
+    private fun rememberManualCreator(username: String) {
+        val clean = StorySuggestions.cleanUsername(username) ?: return
+        val next = StorySuggestions.rememberManual(_state.value.manualCreators, clean)
+        if (next != _state.value.manualCreators) {
+            c.prefs.manualStoryCreators = StorySuggestions.encodeManual(next)
+            _state.update { it.copy(manualCreators = next) }
         }
-        openReel(reel)
+    }
+
+    private fun recordSeenTray(tray: List<StoryReel>) {
+        if (tray.isEmpty()) return
+        val next = StorySuggestions.mergeSeen(_state.value.seenCreators, tray)
+        if (next != _state.value.seenCreators) {
+            c.prefs.seenStoryCreators = StorySuggestions.encodeSeen(next)
+            _state.update { it.copy(seenCreators = next) }
+        }
     }
 
     // ---- Favoritos ----
@@ -426,6 +473,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 bulkSelected = it.bulkSelected intersect ids,
             )
         }
+        recordSeenTray(tray)
         return tray
     }
 
@@ -506,6 +554,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
                 val tray = c.stories.tray()
                 val ids = tray.map { it.userId }.toSet()
                 _state.update { it.copy(tray = tray, trayLoadedAt = System.currentTimeMillis(), bulkSelected = it.bulkSelected intersect ids) }
+                recordSeenTray(tray)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

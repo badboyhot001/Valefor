@@ -24,8 +24,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,10 +42,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.valefor.data.PostCopy
 import io.valefor.data.TgRules
 import io.valefor.ui.components.PrimaryButton
 import io.valefor.ui.components.StatusDot
@@ -241,6 +247,7 @@ fun TelegramTabContent(
             StoryActionBar(
                 state = state,
                 storyFullscreen = state.detected != null,
+                onCopyCreator = { handle -> onSnackbar("$handle copiado") },
                 onSave = { story ->
                     val wv = webView ?: return@StoryActionBar
                     val txId = UUID.randomUUID().toString()
@@ -254,8 +261,14 @@ fun TelegramTabContent(
 }
 
 @Composable
-private fun StoryActionBar(state: TelegramUiState, storyFullscreen: Boolean, onSave: (DetectedTgStory) -> Unit) {
+private fun StoryActionBar(
+    state: TelegramUiState,
+    storyFullscreen: Boolean,
+    onCopyCreator: (String) -> Unit,
+    onSave: (DetectedTgStory) -> Unit,
+) {
     val story = state.detected
+    val clipboard = LocalClipboardManager.current
     Column(
         Modifier
             .fillMaxWidth()
@@ -277,6 +290,7 @@ private fun StoryActionBar(state: TelegramUiState, storyFullscreen: Boolean, onS
             }
         } else {
             val saved = story.key in state.savedKeys
+            val creatorHandle = PostCopy.creatorHandle(story.owner, "Telegram")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(if (story.isProtected) Vf.Warning else Vf.Success)
                 Spacer(Modifier.width(10.dp))
@@ -297,6 +311,14 @@ private fun StoryActionBar(state: TelegramUiState, storyFullscreen: Boolean, onS
                         style = MaterialTheme.typography.bodySmall,
                         color = if (story.isProtected) Vf.Warning else Vf.TextDim,
                     )
+                }
+                if (creatorHandle != null) {
+                    IconButton(onClick = {
+                        clipboard.setText(AnnotatedString(creatorHandle))
+                        onCopyCreator(creatorHandle)
+                    }) {
+                        Icon(VfIcons.Copy, contentDescription = "Copiar $creatorHandle", tint = Vf.Jade, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             if (state.saving) {

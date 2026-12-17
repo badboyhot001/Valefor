@@ -34,12 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import io.valefor.data.HistoryEntry
 import io.valefor.data.PlatformTab
+import io.valefor.data.PostCopy
 import io.valefor.ui.theme.Vf
 
 @Composable
@@ -217,6 +221,9 @@ fun CreatorRow(owner: String, entries: List<HistoryEntry>, open: Boolean, onProf
     val latest = entries.first()
     val videos = entries.count { it.isVideo }
     val photos = entries.size - videos
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val handle = PostCopy.creatorHandle(owner, latest.source)
     Row(
         Modifier
             .fillMaxWidth()
@@ -248,6 +255,17 @@ fun CreatorRow(owner: String, entries: List<HistoryEntry>, open: Boolean, onProf
             color = Vf.Jade,
             modifier = Modifier.padding(start = 8.dp),
         )
+        if (handle != null) {
+            IconButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(handle))
+                    Toast.makeText(context, "$handle copiado", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(VfIcons.Copy, contentDescription = "Copiar $handle", tint = Vf.TextDim, modifier = Modifier.size(17.dp))
+            }
+        }
         if (onProfile != null) {
             IconButton(onClick = onProfile, modifier = Modifier.size(36.dp)) {
                 Icon(VfIcons.User, contentDescription = "Ver perfil de @$owner", tint = Vf.TextDim, modifier = Modifier.size(20.dp))

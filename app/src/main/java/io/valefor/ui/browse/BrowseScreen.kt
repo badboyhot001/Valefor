@@ -2,6 +2,7 @@
 
 package io.valefor.ui.browse
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -44,12 +45,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.valefor.data.IgPost
+import io.valefor.data.PostCopy
 import io.valefor.ui.components.Avatar
 import io.valefor.ui.components.GhostButton
 import io.valefor.ui.components.NoteBox
@@ -196,6 +201,9 @@ fun BrowseScreen(
 @Composable
 private fun ProfileHeader(state: BrowseUiState, vm: BrowseViewModel, hasStories: (String) -> Boolean, onStories: (String) -> Unit) {
     val user = state.user
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val handle = PostCopy.creatorHandle(user?.username ?: state.username)
     VfCard(accent = state.favorite) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(user?.picUrl, 64.dp)
@@ -215,6 +223,14 @@ private fun ProfileHeader(state: BrowseUiState, vm: BrowseViewModel, hasStories:
                     Text("Cuenta privada", style = MaterialTheme.typography.labelMedium, color = Vf.Bronze)
                 }
             }
+            if (handle != null) {
+                IconButton(onClick = {
+                    clipboard.setText(AnnotatedString(handle))
+                    Toast.makeText(context, "$handle copiado", Toast.LENGTH_SHORT).show()
+                }) {
+                    Icon(VfIcons.Copy, contentDescription = "Copiar $handle", tint = Vf.Jade, modifier = Modifier.size(19.dp))
+                }
+            }
             if (!state.loading) {
                 IconButton(onClick = vm::reload) {
                     Icon(VfIcons.Refresh, contentDescription = "Recargar", tint = Vf.TextDim, modifier = Modifier.size(20.dp))
@@ -231,6 +247,8 @@ private fun ProfileHeader(state: BrowseUiState, vm: BrowseViewModel, hasStories:
                 )
                 if (hasStories(user.username)) {
                     PrimaryButton("Historias", onClick = { onStories(user.username) }, icon = VfIcons.Play, modifier = Modifier.weight(1f))
+                } else {
+                    GhostButton("Historias", onClick = { onStories(user.username) }, icon = VfIcons.Play, modifier = Modifier.weight(1f))
                 }
             }
         }
